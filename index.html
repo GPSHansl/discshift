@@ -1,0 +1,1318 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PS1-Image-Konverter</title>
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#c5cad3, #454b57); --soft: light-dark(#f3f5f8, #22262e);
+          --accent: light-dark(#1f5fbf, #7db0ff); --ok: light-dark(#1b7a3d, #6fd08f); --bad: light-dark(#b3261e, #ff8f87); }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 0 auto; padding: 2rem 1rem;
+         background: light-dark(#fff, #181b21); color: light-dark(#1b1e24, #e7e9ee); }
+  h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+  #drop { display: block; margin: 1.5rem 0; padding: 2.25rem 1rem; text-align: center; cursor: pointer;
+          border: 2px dashed var(--line); border-radius: 10px; background: var(--soft); }
+  #drop.over, #drop:focus-within { border-color: var(--accent); }
+  #drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .job { border: 1px solid var(--line); border-radius: 10px; padding: 1rem; margin-bottom: 1rem; }
+  .name { font-weight: 600; overflow-wrap: anywhere; }
+  .job p { margin: .5rem 0; }
+  progress { width: 100%; accent-color: var(--accent); }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+  .job a { display: inline-block; margin: .25rem .5rem 0 0; padding: .4rem .9rem; border-radius: 6px;
+           border: 1px solid var(--accent); color: var(--accent); text-decoration: none; overflow-wrap: anywhere; }
+  .job button { font: inherit; margin: .25rem 0 0; padding: .4rem .5rem; border: 0; background: none; color: inherit;
+                text-decoration: underline; cursor: pointer; }
+  .job a.plain { margin: 0; padding: 0; border: 0; text-decoration: underline; }
+  .formats { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .5rem; margin: .25rem 0 .75rem; }
+  .formats button { margin: 0; padding: .5rem .6rem; border: 1px solid var(--accent); border-radius: 6px; background: none; font: inherit;
+                    color: var(--accent); text-decoration: none; cursor: pointer; line-height: 1.3; }
+  .formats button:hover:enabled { background: var(--soft); }
+  .formats button:disabled { opacity: .45; cursor: default; }
+  .formats button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--accent); }
+  .formats small { display: block; color: light-dark(#555c69, #a9b0bd); }
+  #bulk { margin-bottom: 1rem; }
+  .job button.inline { margin: 0; padding: 0; color: var(--accent); text-align: left; }
+  .job img { float: right; max-width: 9rem; margin: 0 0 .5rem 1rem; border-radius: 6px; }
+  .job h2 { font-size: 1rem; margin: 1rem 0 .25rem; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: .15rem 1rem; margin: .75rem 0; font-size: .95rem; }
+  dt { opacity: .75; } dd { margin: 0; overflow-wrap: anywhere; }
+  .fn { display: block; font-size: .95rem; margin-bottom: .75rem; }
+  .fn input { display: block; box-sizing: border-box; width: 100%; font: inherit; padding: .4rem .6rem; margin-top: .2rem;
+              border: 1px solid var(--line); border-radius: 6px; background: var(--soft); color: inherit; }
+  .job a:hover { background: var(--soft); }
+</style>
+</head>
+<body>
+<h1>PS1-Image-Konverter</h1>
+<p>Liest BIN/CUE, ISO, ECM, CHD, PBP, IMG/CCD und MDF/MDS. Deine Spiele bleiben auf deinem Rechner.</p>
+
+<label id="drop">
+  <input type="file" id="file" multiple>
+  <strong>Dateien hierher ziehen</strong><br>oder klicken, um sie auszuwählen<br>
+  <small>CUE, CCD oder MDS immer zusammen mit den zugehörigen Image-Dateien</small>
+</label>
+<div id="bulk" hidden></div>
+<div id="jobs" aria-live="polite"></div>
+
+<!-- Läuft als Worker, damit die Seite bei großen Images bedienbar bleibt. -->
+<script type="text/plain" id="worker">
+'use strict';
+const RAW = 2352, SYNC = Uint8Array.of(0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0);
+const CHUNK = 1024;                       // Sektoren pro Leseschritt
+const fail = msg => { throw new Error(msg); };
+
+/* ---------- EDC / ECC ---------- */
+const F = new Uint8Array(256), B = new Uint8Array(256), EDC = new Uint32Array(256), CRC16 = new Uint16Array(256);
+for (let i = 0; i < 256; i++) {
+  const j = (i << 1) ^ (i & 0x80 ? 0x11D : 0);
+  F[i] = j; B[i ^ (j & 0xFF)] = i;
+  let e = i, c = i << 8;
+  for (let k = 0; k < 8; k++) { e = (e >>> 1) ^ (e & 1 ? 0xD8018001 : 0); c = (c << 1) ^ (c & 0x8000 ? 0x1021 : 0); }
+  EDC[i] = e >>> 0; CRC16[i] = c;
+}
+function edc(crc, buf, from, to) {
+  for (let i = from; i < to; i++) crc = (crc >>> 8) ^ EDC[(crc ^ buf[i]) & 0xFF];
+  return crc >>> 0;
+}
+const C32 = new Uint32Array(256).map((_, i) => { for (let k = 0; k < 8; k++) i = i >>> 1 ^ (i & 1 ? 0xEDB88320 : 0); return i; });
+function crc32(c, buf) {                   // c startet mit -1, Ergebnis am Ende mit -1 verknüpfen
+  for (let i = 0; i < buf.length; i++) c = c >>> 8 ^ C32[(c ^ buf[i]) & 0xFF];
+  return c;
+}
+function crc16(buf) {
+  let c = 0xFFFF;
+  for (let i = 0; i < buf.length; i++) c = ((c << 8) & 0xFFFF) ^ CRC16[(c >> 8) ^ buf[i]];
+  return c;
+}
+const le32 = (b, p) => (b[p] | b[p + 1] << 8 | b[p + 2] << 16 | b[p + 3] << 24) >>> 0;
+const le16 = (b, p) => b[p] | b[p + 1] << 8;
+function putLE(b, p, v) { b[p] = v; b[p + 1] = v >>> 8; b[p + 2] = v >>> 16; b[p + 3] = v >>> 24; }
+function eccBlock(s, major, minor, mult, inc, dest) {
+  const size = major * minor;
+  for (let m = 0; m < major; m++) {
+    let idx = (m >> 1) * mult + (m & 1), a = 0, b = 0;
+    for (let n = 0; n < minor; n++) {
+      const t = s[12 + idx];
+      idx += inc; if (idx >= size) idx -= size;
+      a = F[a ^ t]; b ^= t;
+    }
+    a = B[F[a] ^ b];
+    s[dest + m] = a; s[dest + m + major] = a ^ b;
+  }
+}
+// Bei Mode 2 zählt der Header in der ECC als 0.
+function ecc(s) {
+  const h = s.slice(12, 16), m2 = s[15] === 2;
+  if (m2) s.fill(0, 12, 16);
+  eccBlock(s, 86, 24, 2, 86, 0x81C);
+  eccBlock(s, 52, 43, 86, 88, 0x8C8);
+  if (m2) s.set(h, 12);
+}
+const eccTmp = new Uint8Array(RAW);
+function eccOk(s) {
+  eccTmp.set(s); ecc(eccTmp);
+  for (let i = 0x81C; i < RAW; i++) if (eccTmp[i] !== s[i]) return false;
+  return true;
+}
+function hasSync(b, p) {
+  for (let i = 0; i < 12; i++) if (b[p + i] !== SYNC[i]) return false;
+  return true;
+}
+const bcd = n => (n / 10 | 0) << 4 | n % 10, unbcd = b => (b >> 4) * 10 + (b & 15);
+function header(s, lba, mode) {
+  const f = lba + 150;
+  s.set(SYNC); s[12] = bcd(f / 4500 | 0); s[13] = bcd((f / 75 | 0) % 60); s[14] = bcd(f % 75); s[15] = mode;
+}
+// Baut aus gekürzten Sektoren (2048/2336 Byte) wieder vollständige.
+function buildSector(s, lba, type, src) {
+  header(s, lba, type === 'MODE1' ? 1 : 2);
+  if (src.length === 2336) { s.set(src, 16); return; }
+  if (type === 'MODE1') { s.set(src, 16); putLE(s, 0x810, edc(0, s, 0, 0x810)); }
+  else { s[18] = s[22] = 8; s.set(src, 24); putLE(s, 0x818, edc(0, s, 16, 0x818)); }
+  ecc(s);
+}
+
+/* ---------- Ausgabe in Blob-Teilen, damit der Arbeitsspeicher frei bleibt ---------- */
+class Out {
+  constructor() { this.parts = []; this.buf = new Uint8Array(16 << 20); this.pos = 0; this.size = 0; }
+  write(b) {
+    this.size += b.length;
+    for (let o = 0; o < b.length;) {
+      const n = Math.min(b.length - o, this.buf.length - this.pos);
+      this.buf.set(b.subarray(o, o + n), this.pos);
+      this.pos += n; o += n;
+      if (this.pos === this.buf.length) this.flush();
+    }
+  }
+  flush() { if (this.pos) this.parts.push(new Blob([this.buf.subarray(0, this.pos)])); this.pos = 0; }
+  blob(head) { this.flush(); return new Blob(head ? [head, ...this.parts] : this.parts, { type: 'application/octet-stream' }); }
+}
+const bytes = async (file, from, len) => new Uint8Array(await file.slice(from, from + len).arrayBuffer());
+let lastReport = 0;
+function progress(v, text) {
+  const now = Date.now();
+  if (now - lastReport > 100) { lastReport = now; postMessage({ progress: v, text }); }
+}
+
+/* ---------- Entpacker: Deflate, LZMA, FLAC ---------- */
+const LBASE = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258],
+      LEXT = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0],
+      DBASE = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577],
+      DEXT = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+function huffTable(lens) {
+  let max = 1;
+  for (const l of lens) if (l > max) max = l;
+  const t = new Uint16Array(1 << max);
+  let code = 0;
+  for (let l = 1; l <= max; l++) {
+    for (let s = 0; s < lens.length; s++) if (lens[s] === l) {
+      let r = 0;
+      for (let i = 0; i < l; i++) r |= (code >> i & 1) << (l - 1 - i);
+      for (; r < t.length; r += 1 << l) t[r] = s << 4 | l;
+      code++;
+    }
+    code <<= 1;
+  }
+  return { t, mask: t.length - 1 };
+}
+let fixedTables;
+function inflate(src, outSize) {
+  const out = new Uint8Array(outSize);
+  let p = 0, bit = 0, n = 0, o = 0, last;
+  const bits = k => {
+    while (n < k) { bit |= src[p++] << n; n += 8; }
+    const v = bit & ((1 << k) - 1); bit >>>= k; n -= k; return v;
+  };
+  const sym = h => {
+    while (n < 15) { bit |= src[p++] << n; n += 8; }
+    const e = h.t[bit & h.mask], l = e & 15;
+    if (!l || p > src.length + 4) fail('Die Datei ist beschädigt (Entpacken fehlgeschlagen).');
+    bit >>>= l; n -= l; return e >> 4;
+  };
+  do {
+    last = bits(1);
+    const type = bits(2);
+    if (type === 3) fail('Die Datei ist beschädigt oder verschlüsselt (Entpacken fehlgeschlagen).');
+    if (type === 0) {
+      p -= n >> 3; bit = n = 0;
+      const len = le16(src, p); p += 4;
+      if (p + len > src.length || o + len > outSize) fail('Die Datei ist beschädigt (Entpacken fehlgeschlagen).');
+      out.set(src.subarray(p, p + len), o); p += len; o += len;
+      continue;
+    }
+    let lit, dist;
+    if (type === 1) {
+      fixedTables ||= [huffTable(Uint8Array.from({ length: 288 }, (_, i) => i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8)),
+                       huffTable(new Uint8Array(30).fill(5))];
+      [lit, dist] = fixedTables;
+    } else {
+      const nl = bits(5) + 257, nd = bits(5) + 1, nc = bits(4) + 4, cl = new Uint8Array(19), lens = new Uint8Array(nl + nd);
+      for (let i = 0; i < nc; i++) cl[[16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15][i]] = bits(3);
+      const ch = huffTable(cl);
+      for (let i = 0; i < nl + nd;) {
+        const s = sym(ch);
+        if (s < 16) { lens[i++] = s; continue; }
+        const v = s === 16 ? lens[i - 1] : 0;
+        for (let r = s === 16 ? 3 + bits(2) : s === 17 ? 3 + bits(3) : 11 + bits(7); r--;) lens[i++] = v;
+      }
+      lit = huffTable(lens.subarray(0, nl)); dist = huffTable(lens.subarray(nl));
+    }
+    for (;;) {
+      let s = sym(lit);
+      if (s === 256) break;
+      if (o >= outSize) fail('Die Datei ist beschädigt (Entpacken fehlgeschlagen).');
+      if (s < 256) { out[o++] = s; continue; }
+      s -= 257;
+      let len = LBASE[s] + bits(LEXT[s]);
+      const d = sym(dist), from = DBASE[d] + bits(DEXT[d]);
+      while (len-- && o < outSize) { out[o] = out[o - from]; o++; }
+    }
+  } while (!last);
+  return out;
+}
+
+const lzP = new Uint16Array(2048 + 768 * 8);
+function lzma(src, outSize) {                // LZMA ohne Kopf, lc=3 lp=0 pb=2 (so schreibt es CHD)
+  const P = lzP.fill(1024), out = new Uint8Array(outSize);
+  const MATCH = 0, REP = 192, G0 = 204, G1 = 216, G2 = 228, R0L = 240, SLOT = 432, SPEC = 688, ALIGN = 803, LEN = 819, RLEN = 1333, LIT = 2048;
+  let p = 1, range = 0xFFFFFFFF, code = 0, o = 0, state = 0, r0 = 0, r1 = 0, r2 = 0, r3 = 0;
+  for (let i = 0; i < 4; i++) code = (code << 8 | src[p++]) >>> 0;
+  const norm = () => { if (range < 0x1000000) { range = (range << 8) >>> 0; code = (code << 8 | src[p++]) >>> 0; } };
+  const bit = i => {
+    const v = P[i], bound = (range >>> 11) * v;
+    if (code < bound) { range = bound; P[i] = v + (2048 - v >> 5); norm(); return 0; }
+    range -= bound; code -= bound; P[i] = v - (v >> 5); norm(); return 1;
+  };
+  const tree = (base, n) => { let m = 1; for (let i = 0; i < n; i++) m = m << 1 | bit(base + m); return m - (1 << n); };
+  const rev = (base, n) => { let m = 1, v = 0; for (let i = 0; i < n; i++) { const b = bit(base + m); m = m << 1 | b; v |= b << i; } return v; };
+  const length = (base, ps) => !bit(base) ? tree(base + 2 + ps * 8, 3)
+    : !bit(base + 1) ? 8 + tree(base + 130 + ps * 8, 3) : 16 + tree(base + 258, 8);
+  while (o < outSize) {
+    const ps = o & 3;
+    if (!bit(MATCH + state * 16 + ps)) {
+      const base = LIT + 768 * ((o ? out[o - 1] : 0) >> 5);
+      let m = 1;
+      if (state >= 7) {
+        let mb = out[o - r0 - 1];
+        while (m < 256) {
+          const b = mb >> 7 & 1; mb <<= 1;
+          const d = bit(base + (1 + b << 8) + m);
+          m = m << 1 | d;
+          if (b !== d) break;
+        }
+      }
+      while (m < 256) m = m << 1 | bit(base + m);
+      out[o++] = m;
+      state = state < 4 ? 0 : state < 10 ? state - 3 : state - 6;
+      continue;
+    }
+    let len;
+    if (bit(REP + state)) {
+      if (!bit(G0 + state)) {
+        if (!bit(R0L + state * 16 + ps)) { state = state < 7 ? 9 : 11; out[o] = out[o - r0 - 1]; o++; continue; }
+      } else {
+        let d;
+        if (!bit(G1 + state)) d = r1;
+        else { if (!bit(G2 + state)) d = r2; else { d = r3; r3 = r2; } r2 = r1; }
+        r1 = r0; r0 = d;
+      }
+      len = length(RLEN, ps); state = state < 7 ? 8 : 11;
+    } else {
+      r3 = r2; r2 = r1; r1 = r0;
+      len = length(LEN, ps); state = state < 7 ? 7 : 10;
+      const slot = tree(SLOT + Math.min(len, 3) * 64, 6);
+      if (slot < 4) r0 = slot;
+      else {
+        const nb = (slot >> 1) - 1;
+        r0 = (2 | slot & 1) << nb;
+        if (slot < 14) r0 += rev(SPEC + r0 - slot, nb);
+        else {
+          let d = 0;
+          for (let i = 0; i < nb - 4; i++) { range >>>= 1; d <<= 1; if (code >= range) { code -= range; d |= 1; } norm(); }
+          r0 = (r0 + (d << 4) + rev(ALIGN, 4)) >>> 0;
+        }
+      }
+    }
+    if (r0 >= o) fail('Die Datei ist beschädigt (LZMA).');
+    for (len += 2; len-- && o < outSize; o++) out[o] = out[o - r0 - 1];
+  }
+  return out;
+}
+
+function flac(src, outSize) {                // FLAC-Frames ohne Dateikopf, 16 Bit stereo, Ausgabe Big Endian
+  const out = new Uint8Array(outSize);
+  let p = 0, acc = 0, n = 0, o = 0;
+  const bits = k => {
+    let v = 0;
+    while (k) {
+      if (!n) { acc = src[p++]; n = 8; if (p > src.length + 8) fail('Die Datei ist beschädigt (FLAC).'); }
+      const t = Math.min(k, n);
+      v = v * (1 << t) + (acc >> n - t & (1 << t) - 1); n -= t; k -= t;
+    }
+    return v;
+  };
+  const sbits = k => { const v = bits(k); return v >= 2 ** (k - 1) ? v - 2 ** k : v; };
+  const unary = () => { let c = 0; while (!bits(1)) c++; return c; };
+  const FIXED = [[], [1], [2, -1], [3, -3, 1], [4, -6, 4, -1]];
+  function subframe(size, bps) {
+    const s = new Array(size).fill(0);
+    bits(1);
+    const type = bits(6), waste = bits(1) ? unary() + 1 : 0;
+    bps -= waste;
+    if (type === 0) s.fill(sbits(bps));
+    else if (type === 1) for (let i = 0; i < size; i++) s[i] = sbits(bps);
+    else {
+      const order = type >= 32 ? type - 31 : type - 8;
+      if (type < 8 || type > 12 && type < 32) fail('Die Datei ist beschädigt (FLAC).');
+      for (let i = 0; i < order; i++) s[i] = sbits(bps);
+      let coef = FIXED[order], div = 1;
+      if (type >= 32) {
+        const prec = bits(4) + 1; div = 2 ** sbits(5);
+        coef = Array.from({ length: order }, () => sbits(prec));
+      }
+      const pb = bits(2) ? 5 : 4, po = bits(4), esc = (1 << pb) - 1;
+      for (let part = 0, i = order; part < 1 << po; part++) {
+        const k = bits(pb), end = (size >> po) * (part + 1), raw = k === esc ? bits(5) : 0;
+        for (; i < end; i++) {
+          let r;
+          if (k === esc) r = raw ? sbits(raw) : 0;
+          else { const u = unary() * 2 ** k + bits(k); r = u % 2 ? -(u + 1) / 2 : u / 2; }
+          let sum = 0;
+          for (let c = 0; c < order; c++) sum += coef[c] * s[i - 1 - c];
+          s[i] = r + Math.floor(sum / div);
+        }
+      }
+    }
+    return waste ? s.map(v => v * 2 ** waste) : s;
+  }
+  while (o < outSize) {
+    if (bits(14) !== 0x3FFE) fail('Die Datei ist beschädigt (FLAC).');
+    bits(2);
+    const bc = bits(4), rc = bits(4), ch = bits(4); bits(4);
+    for (let b = bits(8); b & 0x40 && b & 0x80; b = b << 1 & 0xFF) bits(8);
+    const size = bc === 1 ? 192 : bc < 6 ? 576 << bc - 2 : bc === 6 ? bits(8) + 1 : bc === 7 ? bits(16) + 1 : 256 << bc - 8;
+    if (rc === 12) bits(8); else if (rc > 12) bits(16);
+    bits(8);
+    const a = subframe(size, ch === 9 ? 17 : 16), b = subframe(size, ch === 8 || ch === 10 ? 17 : 16);
+    n = 0; bits(16);
+    for (let i = 0; i < size && o < outSize; i++) {
+      let l = a[i], r = b[i];
+      if (ch === 8) r = l - r;
+      else if (ch === 9) l += r;
+      else if (ch === 10) { const m = 2 * l + (r & 1); l = (m + r) / 2; r = (m - r) / 2; }
+      out[o++] = l >> 8; out[o++] = l; out[o++] = r >> 8; out[o++] = r;
+    }
+  }
+  return { out, used: p };
+}
+
+/* ---------- SHA-1 in Teilen (für CHD) ---------- */
+class Sha1 {
+  constructor() { this.h = Int32Array.of(0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0); this.b = new Uint8Array(64); this.n = 0; this.len = 0; this.w = new Int32Array(80); }
+  block(d, p) {
+    const w = this.w, h = this.h;
+    for (let i = 0; i < 16; i++, p += 4) w[i] = d[p] << 24 | d[p + 1] << 16 | d[p + 2] << 8 | d[p + 3];
+    for (let i = 16; i < 80; i++) { const x = w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]; w[i] = x << 1 | x >>> 31; }
+    let a = h[0], b = h[1], c = h[2], e = h[3], g = h[4];
+    for (let i = 0; i < 80; i++) {
+      const f = i < 20 ? (b & c | ~b & e) + 0x5A827999 : i < 40 ? (b ^ c ^ e) + 0x6ED9EBA1 : i < 60 ? (b & c | b & e | c & e) + 0x8F1BBCDC : (b ^ c ^ e) + 0xCA62C1D6;
+      const t = (a << 5 | a >>> 27) + f + g + w[i] | 0;
+      g = e; e = c; c = b << 30 | b >>> 2; b = a; a = t;
+    }
+    h[0] += a; h[1] += b; h[2] += c; h[3] += e; h[4] += g;
+  }
+  update(d) {
+    this.len += d.length;
+    let p = 0;
+    if (this.n) {
+      p = Math.min(64 - this.n, d.length);
+      this.b.set(d.subarray(0, p), this.n); this.n += p;
+      if (this.n < 64) return this;
+      this.block(this.b, 0); this.n = 0;
+    }
+    for (; p + 64 <= d.length; p += 64) this.block(d, p);
+    this.b.set(d.subarray(p)); this.n = d.length - p;
+    return this;
+  }
+  digest() {
+    const len = this.len, pad = new Uint8Array((this.n < 56 ? 64 : 128) - this.n);
+    pad[0] = 0x80;
+    const v = new DataView(pad.buffer);
+    v.setUint32(pad.length - 8, Math.floor(len / 0x20000000)); v.setUint32(pad.length - 4, len * 8 % 4294967296);
+    this.update(pad);
+    const out = new Uint8Array(20), dv = new DataView(out.buffer);
+    this.h.forEach((x, i) => dv.setInt32(i * 4, x));
+    return out;
+  }
+}
+
+/* ---------- ECM lesen ---------- */
+async function decodeEcm(file) {
+  let inBuf = new Uint8Array(0), inPos = 0, filePos = 0, crc = 0;
+  const out = new Out();
+  async function fill() {
+    if (filePos >= file.size) fail('Die ECM-Datei ist unvollständig (unerwartetes Ende).');
+    inBuf = await bytes(file, filePos, 8 << 20); filePos += inBuf.length; inPos = 0;
+    progress(filePos / file.size, 'ECM wird entpackt …');
+  }
+  const byte = async () => { if (inPos >= inBuf.length) await fill(); return inBuf[inPos++]; };
+  async function readInto(dst, pos, len) {
+    while (len > 0) {
+      if (inPos >= inBuf.length) await fill();
+      const n = Math.min(len, inBuf.length - inPos);
+      dst.set(inBuf.subarray(inPos, inPos + n), pos);
+      inPos += n; pos += n; len -= n;
+    }
+  }
+  const write = b => { crc = edc(crc, b, 0, b.length); out.write(b); };
+  for (const m of [0x45, 0x43, 0x4D, 0]) if (await byte() !== m) fail('Das ist keine ECM-Datei (Kennung am Dateianfang fehlt).');
+  const s = new Uint8Array(RAW);
+  for (;;) {
+    let c = inPos < inBuf.length ? inBuf[inPos++] : await byte();
+    const type = c & 3;
+    let num = c >> 2 & 0x1F, bits = 5;
+    while (c & 0x80) {
+      if (bits > 31) fail('Die ECM-Datei ist beschädigt (ungültige Blocklänge).');
+      c = await byte();
+      num = (num | (c & 0x7F) << bits) >>> 0; bits += 7;
+    }
+    if (num === 0xFFFFFFFF) break;
+    num++;
+    if (type === 0) {
+      while (num > 0) {
+        if (inPos >= inBuf.length) await fill();
+        const n = Math.min(num, inBuf.length - inPos);
+        write(inBuf.subarray(inPos, inPos + n)); inPos += n; num -= n;
+      }
+    } else while (num--) {
+      s.fill(0);
+      if (type === 1) {
+        s.set(SYNC); s[15] = 1;
+        await readInto(s, 12, 3); await readInto(s, 16, 2048);
+        putLE(s, 0x810, edc(0, s, 0, 0x810)); ecc(s); write(s);
+      } else {
+        await readInto(s, 20, type === 2 ? 0x804 : 0x918);
+        s.copyWithin(16, 20, 24);
+        if (type === 2) { putLE(s, 0x818, edc(0, s, 16, 0x818)); ecc(s); }
+        else putLE(s, 0x92C, edc(0, s, 16, 0x92C));
+        write(s.subarray(16));
+      }
+    }
+  }
+  const t = new Uint8Array(4); await readInto(t, 0, 4);
+  if (le32(t, 0) !== crc) note('Prüfsumme der ECM-Datei falsch: Sie ist beschädigt, das Ergebnis läuft vermutlich nicht fehlerfrei.', true);
+  return out.blob();
+}
+
+/* ---------- Eingabeformate -> Tracks ----------
+   Track: { type, frames, gapIn (Pause im Image), gap (Pause nur beschrieben), extra (INDEX 02+), read(ab, anzahl) } */
+let notes = [];
+const note = (text, bad) => notes.push({ text, bad });
+
+function blobTrack(blob, type, offset, stride, frames, lba = 0) {
+  return {
+    type, frames, gapIn: 0, gap: 0, extra: [],
+    async read(from, n) {
+      const d = await bytes(blob, offset + from * stride, n * stride);
+      if (stride === RAW) return d;
+      const out = new Uint8Array(n * RAW);
+      for (let i = 0; i < n; i++) {
+        const src = d.subarray(i * stride, (i + 1) * stride), dst = out.subarray(i * RAW, (i + 1) * RAW);
+        if (stride > RAW) dst.set(src.subarray(0, RAW)); else buildSector(dst, lba + from + i, type, src);
+      }
+      return out;
+    }
+  };
+}
+const ISO_NOTE = 'Eine ISO enthält nur die Daten. Musik, Sprachausgabe und Videos, die beim Erstellen der ISO verloren gingen, kann keine Umwandlung zurückholen.';
+async function rawDisc(blob, name) {           // Image ohne Beschreibungsdatei
+  const h = await bytes(blob, 0, 40000), text = (p, n) => String.fromCharCode(...h.subarray(p, p + n));
+  if (hasSync(h, 0)) {
+    const stride = blob.size >= 4896 && !hasSync(h, RAW) && hasSync(h, 2448) ? 2448 : RAW;
+    const t = blobTrack(blob, h[15] === 1 ? 'MODE1' : 'MODE2', 0, stride, Math.floor(blob.size / stride));
+    t.guessed = true;
+    return [t];
+  }
+  if (text(32769, 5) === 'CD001') {
+    if (blob.size > 950e6) fail('Das Image ist zu groß für eine CD, vermutlich ist es eine DVD (PS2).');
+    note(ISO_NOTE);
+    return [blobTrack(blob, text(32776, 11) === 'PLAYSTATION' ? 'MODE2' : 'MODE1', 0, 2048, Math.floor(blob.size / 2048))];
+  }
+  if (text(2336 * 16 + 9, 5) === 'CD001') return [blobTrack(blob, 'MODE2', 0, 2336, Math.floor(blob.size / 2336))];
+  if (/\.bin$/i.test(name) && blob.size % RAW === 0) fail('Das sieht nach einem einzelnen Audio-Track aus. Zieh ihn zusammen mit der .cue und den übrigen .bin-Dateien hierher.');
+  fail('Das Image-Format wurde nicht erkannt.');
+}
+async function readText(file) {
+  const b = await file.arrayBuffer();
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return new TextDecoder('windows-1252').decode(b); }
+}
+const isEcm = n => /\.ecm$/i.test(n);
+const open = f => isEcm(f.name) ? decodeEcm(f) : f;
+
+async function cueDisc(cue, images) {
+  const files = [], msf = s => { const [m, se, f] = s.split(':').map(Number); return (m * 60 + se) * 75 + f; };
+  let t;
+  for (const line of (await readText(cue)).split(/\r?\n/)) {
+    let m;
+    if (m = line.match(/^\s*FILE\s+(?:"(.*)"|(.*?))\s+(\S+)\s*$/i)) {
+      if (m[3].toUpperCase() !== 'BINARY') fail(`Audio als ${m[3]}-Datei wird nicht unterstützt, nur BINARY.`);
+      files.push({ name: (m[1] ?? m[2]).split(/[\\/]/).pop(), tracks: [] });
+    } else if (m = line.match(/^\s*TRACK\s+\d+\s+(\S+)/i)) {
+      if (!files.length) fail('Die .cue ist ungültig (TRACK ohne FILE).');
+      const k = m[1].toUpperCase().match(/^(AUDIO|MODE1|MODE2)(?:\/(2048|2336|2352))?$/) ?? fail(`Track-Typ ${m[1]} wird nicht unterstützt.`);
+      files.at(-1).tracks.push(t = { type: k[1], stride: +(k[2] ?? RAW), gap: 0, idx: [] });
+    } else if (t && (m = line.match(/^\s*PREGAP\s+([\d:]+)/i))) t.gap = msf(m[1]);
+    else if (t && (m = line.match(/^\s*INDEX\s+(\d+)\s+([\d:]+)/i))) t.idx[+m[1]] = msf(m[2]);
+  }
+  if (!files.length) fail('Die .cue nennt keine Image-Datei.');
+  const missing = [], tracks = [];
+  for (const f of files) {
+    const want = f.name.toLowerCase();
+    f.file = images.find(i => [want, want + '.ecm'].includes(i.name.toLowerCase()) || i.name.toLowerCase() === want.replace(/\.ecm$/, ''));
+    if (!f.file && files.length === 1 && images.length === 1) f.file = images[0];
+    if (!f.file) missing.push(f.name);
+  }
+  if (missing.length) fail('Es fehlt: ' + missing.join(', ') + '. Zieh die .cue zusammen mit allen Image-Dateien hierher.');
+  for (const f of files) {
+    const blob = await open(f.file);
+    f.tracks.forEach((x, i) => {
+      if (x.idx[1] === undefined) fail('Die .cue ist ungültig (INDEX 01 fehlt).');
+      x.start = i ? x.idx[0] ?? x.idx[1] : 0;
+      const prev = f.tracks[i - 1];
+      x.offset = i ? prev.offset + (x.start - prev.start) * prev.stride : 0;
+    });
+    f.tracks.forEach((x, i) => {
+      const next = f.tracks[i + 1], avail = Math.floor((blob.size - x.offset) / x.stride);
+      const frames = next ? next.start - x.start : avail;
+      if (frames <= 0 || frames > avail) fail('Die .cue passt nicht zur Image-Datei (Tracks liegen außerhalb).');
+      const r = blobTrack(blob, x.type, x.offset, x.stride, frames, x.start);
+      r.gapIn = x.idx[1] - x.start; r.gap = x.gap;
+      r.extra = x.idx.slice(2).map(v => v - x.start);
+      tracks.push(r);
+    });
+  }
+  return tracks;
+}
+
+async function ccdDisc(ccd, images) {
+  if (!images.length) fail('Es fehlt die .img-Datei. Zieh sie zusammen mit der .ccd hierher.');
+  const blob = await open(images[0]), list = [];
+  for (const sec of (await readText(ccd)).split(/^\s*\[/m)) {
+    const m = sec.match(/^TRACK\s+(\d+)\]/i);
+    if (!m) continue;
+    const get = k => { const v = sec.match(new RegExp('^\\s*' + k + '\\s*=\\s*(-?\\d+)', 'im')); return v ? +v[1] : undefined; };
+    list.push({ type: ['AUDIO', 'MODE1', 'MODE2'][get('MODE')] ?? 'MODE2', i0: get('INDEX 0'), i1: get('INDEX 1') ?? 0 });
+  }
+  if (!list.length) return rawDisc(blob, images[0].name);
+  const total = Math.floor(blob.size / RAW);
+  list.forEach((x, i) => x.start = i ? x.i0 ?? x.i1 : 0);
+  return list.map((x, i) => {
+    const frames = (list[i + 1]?.start ?? total) - x.start;
+    if (frames <= 0 || x.start + frames > total) fail('Die .ccd passt nicht zur .img-Datei.');
+    const t = blobTrack(blob, x.type, x.start * RAW, RAW, frames);
+    t.gapIn = Math.max(0, x.i1 - x.start);
+    return t;
+  });
+}
+
+async function mdsDisc(mds, images) {
+  if (!images.length) fail('Es fehlt die .mdf-Datei. Zieh sie zusammen mit der .mds hierher.');
+  const blob = await open(images[0]), d = new Uint8Array(await mds.arrayBuffer());
+  if (String.fromCharCode(...d.subarray(0, 16)) !== 'MEDIA DESCRIPTOR') fail('Die .mds ist ungültig.');
+  const ses = le32(d, 0x50), n = d[ses + 10], base = le32(d, ses + 20), tracks = [];
+  for (let i = 0; i < n; i++) {
+    const p = base + i * 80, point = d[p + 4];
+    if (point < 1 || point > 99) continue;
+    const type = { 1: 'AUDIO', 2: 'MODE1' }[d[p] & 7] ?? 'MODE2', ex = le32(d, p + 12), stride = le16(d, p + 16);
+    const offset = le32(d, p + 40) + le32(d, p + 44) * 2 ** 32, frames = le32(d, ex + 4);
+    if (![2048, 2336, 2352, 2448].includes(stride) || !frames || offset + frames * stride > blob.size) fail('Die .mds passt nicht zur .mdf-Datei.');
+    const t = blobTrack(blob, type, offset, stride, frames, le32(d, p + 36));
+    if (tracks.length) t.gap = le32(d, ex);
+    tracks.push(t);
+  }
+  return tracks.length ? tracks : fail('Die .mds enthält keine Tracks.');
+}
+
+async function pbpDiscs(file) {
+  const h = await bytes(file, 0, 40);
+  if (le32(h, 0) !== 0x50425000) fail('Das ist keine PBP-Datei.');
+  const psar = le32(h, 36), str = async p => String.fromCharCode(...await bytes(file, p, 12));
+  let starts = [psar];
+  const magic = await str(psar);
+  if (magic.startsWith('PSTITLEIMG')) {
+    const t = await bytes(file, psar + 0x200, 20);
+    starts = [0, 4, 8, 12, 16].map(i => le32(t, i)).filter(Boolean).map(v => psar + v);
+  } else if (magic !== 'PSISOIMG0000') fail('Die PBP enthält kein PS1-Spiel.');
+  const discs = [];
+  for (const s of starts) {
+    if (await str(s) !== 'PSISOIMG0000') fail('Die PBP ist beschädigt oder verschlüsselt (PSN-Original).');
+    const tab = await bytes(file, s + 0x4000, 0x100000 - 0x4000), toc = await bytes(file, s + 0x800, 10 * 102), blocks = [];
+    for (let p = 0; p + 32 <= tab.length; p += 32) {
+      const len = le16(tab, p + 4);
+      if (!len) break;
+      blocks.push([s + 0x100000 + le32(tab, p), len]);
+    }
+    if (!blocks.length) fail('Die PBP ist verschlüsselt (PSN-Original) und kann nicht gelesen werden.');
+    const at = p => (unbcd(toc[p + 7]) * 60 + unbcd(toc[p + 8])) * 75 + unbcd(toc[p + 9]) - 150;
+    let end = blocks.length * 16; const list = [];
+    for (let i = 0; i < 102; i++) {
+      const p = i * 10, pt = toc[p + 2];
+      if (pt === 0xA2) { const e = at(p); if (e > 0 && e < end) end = e; }
+      else if (pt && pt <= 0x99) list.push({ type: toc[p] & 0x40 ? 'MODE2' : 'AUDIO', i1: at(p) });
+    }
+    if (!list.length) list.push({ type: 'MODE2', i1: 0 });
+    let cur = -1, data;
+    const read = async (from, n) => {
+      const out = new Uint8Array(n * RAW);
+      for (let i = 0; i < n; i++) {
+        const b = from + i >> 4;
+        if (b !== cur) {
+          const raw = await bytes(file, ...blocks[b]);
+          data = blocks[b][1] === 16 * RAW ? raw : inflate(raw, 16 * RAW); cur = b;
+        }
+        const o = (from + i & 15) * RAW;
+        out.set(data.subarray(o, o + RAW), i * RAW);
+      }
+      return out;
+    };
+    // PBP kennt nur INDEX 01; vor Audio-Tracks liegt die übliche Pause von 2 Sekunden.
+    list.forEach((x, i) => x.start = i ? Math.max(x.i1 - (x.type === 'AUDIO' ? 150 : 0), list[i - 1].i1 + 1) : 0);
+    const tracks = list.filter(x => x.start < end).map((x, i, a) => ({
+      type: x.type, frames: (a[i + 1]?.start ?? end) - x.start, gapIn: i ? x.i1 - x.start : 0, gap: 0, extra: [],
+      read: (from, n) => read(x.start + from, n)
+    }));
+    if (tracks[0].type !== 'AUDIO') { const f = await tracks[0].read(0, 1); if (!hasSync(f, 0)) fail('Die PBP ist verschlüsselt oder beschädigt.'); tracks[0].type = f[15] === 1 ? 'MODE1' : 'MODE2'; }
+    discs.push(tracks);
+  }
+  discs.meta = await pbpMeta(file, h);
+  return discs;
+}
+async function pbpMeta(file, h) {            // Titel aus PARAM.SFO, Bild aus ICON0.PNG
+  const part = i => bytes(file, le32(h, 8 + i * 4), Math.max(0, Math.min(le32(h, 12 + i * 4) - le32(h, 8 + i * 4), 1 << 20)));
+  const meta = {}, sfo = await part(0), icon = await part(1);
+  if (le32(sfo, 0) === 0x46535000) for (let i = 0, n = Math.min(le32(sfo, 16), 64); i < n; i++) {
+    const p = 20 + i * 16, key = le32(sfo, 8) + le16(sfo, p), val = le32(sfo, 12) + le32(sfo, p + 12);
+    const text = (a, b) => new TextDecoder().decode(sfo.subarray(a, b)).split('\0')[0];
+    if (text(key, key + 32) === 'TITLE') meta.title = text(val, val + le32(sfo, p + 4)).replace(/\s+/g, ' ').trim();
+  }
+  if (le32(icon, 0) === 0x474E5089) meta.icon = new Blob([icon], { type: 'image/png' });
+  return meta;
+}
+
+function swap16(b) { for (let i = 0; i + 1 < b.length; i += 2) { const t = b[i]; b[i] = b[i + 1]; b[i + 1] = t; } return b; }
+
+async function chdDisc(file) {
+  const h = await bytes(file, 0, 124), v = new DataView(h.buffer), u64 = (d, p) => d.getUint32(p) * 2 ** 32 + d.getUint32(p + 4);
+  if (String.fromCharCode(...h.subarray(0, 8)) !== 'MComprHD') fail('Das ist keine CHD-Datei.');
+  if (v.getUint32(12) !== 5) fail(`CHD-Version ${v.getUint32(12)} wird nicht unterstützt, nur Version 5.`);
+  const codecs = [16, 20, 24, 28].map(p => String.fromCharCode(...h.subarray(p, p + 4)).replace(/\0/g, ''));
+  const logical = u64(v, 32), mapPos = u64(v, 40), hunk = v.getUint32(56), unit = v.getUint32(60);
+  if (h.subarray(104, 124).some(Boolean)) fail('Diese CHD baut auf einer anderen CHD auf (Parent). Das wird nicht unterstützt.');
+  if (unit !== 2448) fail('Diese CHD ist kein CD-Image.');
+  const count = Math.ceil(logical / hunk), per = hunk / 2448;
+  const type = new Uint8Array(count), len = new Uint32Array(count), off = new Float64Array(count), crc = new Uint16Array(count);
+
+  if (!codecs[0]) {
+    const m = new DataView((await bytes(file, mapPos, count * 4)).buffer);
+    for (let i = 0; i < count; i++) { off[i] = m.getUint32(i * 4) * hunk; type[i] = off[i] ? 12 : 13; len[i] = hunk; }
+  } else {
+    const mh = new DataView((await bytes(file, mapPos, 16)).buffer), m = await bytes(file, mapPos + 16, mh.getUint32(0));
+    const lbits = mh.getUint8(12), sbits = mh.getUint8(13), pbits = mh.getUint8(14);
+    let p = 0;
+    const bits = n => { let x = 0; while (n--) { x = x * 2 + (m[p >> 3] >> 7 - (p & 7) & 1); p++; } return x; };
+    const cl = [];
+    while (cl.length < 16) {
+      let l = bits(4), r = 1;
+      if (l === 1 && (l = bits(4)) !== 1) r = bits(4) + 3;
+      while (r--) cl.push(l);
+    }
+    const codes = new Map();
+    for (let l = 8, start = 0; l > 0; l--) {
+      let c = start;
+      cl.forEach((x, s) => { if (x === l) codes.set(l << 8 | c++, s); });
+      start = c >> 1;
+    }
+    const sym = () => {
+      for (let l = 1, c = 0; l <= 8; l++) { c = c << 1 | bits(1); const s = codes.get(l << 8 | c); if (s !== undefined) return s; }
+      fail('Die CHD ist beschädigt (Blocktabelle).');
+    };
+    for (let i = 0, last = 0, rep = 0; i < count; i++) {
+      if (rep) { type[i] = last; rep--; continue; }
+      const s = sym();
+      if (s === 7) { type[i] = last; rep = 2 + sym(); }
+      else if (s === 8) { type[i] = last; rep = 18 + (sym() << 4); rep += sym(); }
+      else type[i] = last = s;
+    }
+    let pos = mh.getUint16(4) * 2 ** 32 + mh.getUint32(6), self = 0;
+    const raw = new Uint8Array(count * 12), rv = new DataView(raw.buffer);
+    for (let i = 0; i < count; i++) {
+      off[i] = pos;
+      if (type[i] < 4) { pos += len[i] = bits(lbits); crc[i] = bits(16); }
+      else if (type[i] === 4) { pos += len[i] = hunk; crc[i] = bits(16); }
+      else if (type[i] === 5) off[i] = self = bits(sbits);
+      else if (type[i] === 9 || type[i] === 10) { if (type[i] === 10) self++; type[i] = 5; off[i] = self; }
+      else fail('Die CHD ist beschädigt (Blocktabelle).');
+      rv.setUint32(i * 12, type[i] * 2 ** 24 + len[i]);
+      rv.setUint16(i * 12 + 4, Math.floor(off[i] / 2 ** 32)); rv.setUint32(i * 12 + 6, off[i] % 2 ** 32); rv.setUint16(i * 12 + 10, crc[i]);
+    }
+    if (crc16(raw) !== mh.getUint16(10)) fail('Die CHD ist beschädigt (Blocktabelle).');
+  }
+
+  function unpackCd(codec, d) {              // Nutzdaten je Frame 2352 Byte; Subchannel wird nicht gebraucht
+    if (codec === 'cdfl') return flac(d, per * RAW).out;
+    if (codec !== 'cdzl' && codec !== 'cdlz') fail(`Die Komprimierung „${codec}“ in dieser CHD wird nicht unterstützt.`);
+    const eb = per + 7 >> 3, lb = hunk < 65536 ? 2 : 3;
+    let n = 0; for (let i = 0; i < lb; i++) n = n << 8 | d[eb + i];
+    const body = d.subarray(eb + lb, eb + lb + n), out = codec === 'cdzl' ? inflate(body, per * RAW) : lzma(body, per * RAW);
+    for (let f = 0; f < per; f++) if (d[f >> 3] >> (f & 7) & 1) { const s = out.subarray(f * RAW, (f + 1) * RAW); s.set(SYNC); ecc(s); }
+    return out;
+  }
+  let win = new Uint8Array(0), winPos = 0, cur = -1, data;
+  async function load(i) {
+    while (type[i] === 5) i = off[i];
+    if (i === cur) return;
+    cur = i;
+    if (type[i] === 13) { data = new Uint8Array(per * RAW); return; }
+    if (off[i] < winPos || off[i] + len[i] > winPos + win.length) { winPos = off[i]; win = await bytes(file, winPos, Math.max(4 << 20, len[i])); }
+    const d = win.subarray(off[i] - winPos, off[i] - winPos + len[i]);
+    if (d.length < len[i]) fail('Die CHD ist unvollständig (unerwartetes Ende).');
+    if (type[i] < 4) { data = unpackCd(codecs[type[i]], d); return; }
+    data = new Uint8Array(per * RAW);
+    for (let f = 0; f < per; f++) data.set(d.subarray(f * 2448, f * 2448 + RAW), f * RAW);
+    if (type[i] === 4 && crc16(d) !== crc[i]) fail('Die CHD ist beschädigt (Prüfsumme).');
+  }
+  // CRC prüfen, sofern der Subchannel leer ist (bei chdman-Images aus BIN/CUE immer der Fall).
+  let checked = 0, wrong = 0;
+  async function check(i) {
+    if (type[i] >= 4) return;
+    const full = new Uint8Array(hunk);
+    for (let f = 0; f < per; f++) full.set(data.subarray(f * RAW, (f + 1) * RAW), f * 2448);
+    checked++; if (crc16(full) !== crc[i]) wrong++;
+  }
+
+  const metas = [];
+  for (let p = u64(v, 48); p;) {
+    const m = new DataView((await bytes(file, p, 16)).buffer), n = m.getUint32(4) & 0xFFFFFF, tag = m.getUint32(0);
+    if (tag === 0x43485432 || tag === 0x43485452) metas.push(new TextDecoder().decode(await bytes(file, p + 16, n)).replace(/\0/g, ''));
+    p = u64(m, 8);
+  }
+  if (!metas.length) fail('Die CHD enthält keine Track-Angaben.');
+  const list = metas.map(m => Object.fromEntries(m.trim().split(/\s+/).map(x => x.split(':')))).sort((a, b) => a.TRACK - b.TRACK);
+  let start = 0;
+  const tracks = list.map(m => {
+    const stride = { MODE1: 2048, MODE2_FORM1: 2048, MODE2: 2336, MODE2_FORM_MIX: 2336, MODE1_RAW: RAW, MODE2_RAW: RAW, AUDIO: RAW }[m.TYPE] ?? fail(`Track-Typ ${m.TYPE} wird nicht unterstützt.`);
+    const type = m.TYPE.split('_')[0], frames = +m.FRAMES, first = start, gap = +(m.PREGAP ?? 0), inFile = (m.PGTYPE ?? '').startsWith('V');
+    start += Math.ceil(frames / 4) * 4;
+    let seen = -1;
+    return {
+      type, frames, gapIn: inFile ? gap : 0, gap: inFile ? 0 : gap, extra: [],
+      async read(from, n) {
+        const out = new Uint8Array(n * RAW);
+        for (let i = 0; i < n; i++) {
+          const a = first + from + i, k = a / per | 0;
+          await load(k);
+          if (k !== seen) { seen = k; await check(cur); }
+          const o = a % per * RAW, dst = out.subarray(i * RAW, (i + 1) * RAW);
+          if (stride === RAW) dst.set(data.subarray(o, o + RAW)); else buildSector(dst, a, type, data.subarray(o, o + stride));
+        }
+        return type === 'AUDIO' ? swap16(out) : out;
+      }
+    };
+  });
+  tracks.finish = () => {
+    const [bad, all] = [wrong, checked];
+    wrong = checked = 0;
+    if (!bad) return;
+    if (bad === all) note('Die Prüfsummen der CHD ließen sich nicht kontrollieren (sie enthält Subchannel-Daten, die hier wegfallen).');
+    else note(`Falsche Prüfsumme in ${bad} von ${all} geprüften Blöcken der CHD. Sie ist beschädigt oder enthält Subchannel-Daten, die hier wegfallen.`, true);
+  };
+  return tracks;
+}
+
+/* ---------- Ausgabeformate ---------- */
+const time = f => [f / 4500 | 0, (f / 75 | 0) % 60, f % 75].map(n => String(n).padStart(2, '0')).join(':');
+// Der Dateiname wird erst beim Speichern eingesetzt, weil er sich noch ändern lässt.
+function cueSheet(tracks) {
+  let s = '', pos = 0;
+  tracks.forEach((t, i) => {
+    const nr = n => String(n).padStart(2, '0');
+    s += `  TRACK ${nr(i + 1)} ${t.type === 'AUDIO' ? 'AUDIO' : t.type + '/2352'}\r\n`;
+    if (t.gap) s += `    PREGAP ${time(t.gap)}\r\n`;
+    if (t.gapIn) s += `    INDEX 00 ${time(pos)}\r\n`;
+    s += `    INDEX 01 ${time(pos + t.gapIn)}\r\n`;
+    t.extra.forEach((x, k) => s += `    INDEX ${nr(k + 2)} ${time(pos + x)}\r\n`);
+    pos += t.frames;
+  });
+  return s;
+}
+async function eachChunk(tracks, fn) {
+  const total = tracks.reduce((a, t) => a + t.frames, 0);
+  let done = 0, crc = -1;
+  for (const t of tracks) for (let p = 0; p < t.frames; p += CHUNK) {
+    const n = Math.min(CHUNK, t.frames - p), d = await t.read(p, n);
+    if (d.length !== n * RAW) fail('Die Image-Datei ist unvollständig.');
+    if (t.guessed) for (let i = 0; i < n; i++) if (!hasSync(d, i * RAW)) tracks.mixed = true;
+    if (t === tracks[0]) { crc = crc32(crc, d); if (p + n === t.frames) t.crc = (crc ^ -1) >>> 0; }
+    await fn(d, n, t, p);
+    done += n; progress(done / total, 'Wird umgewandelt …');
+  }
+}
+const MIXED = 'Das Image enthält Audio-Tracks, deren Positionen nur in der Original-.cue stehen.';
+
+async function toBin(tracks) {
+  const out = new Out();
+  await eachChunk(tracks, d => out.write(d));
+  return out.blob();
+}
+
+async function toIso(tracks) {
+  const t = tracks.find(x => x.type !== 'AUDIO') ?? fail('Das Image enthält keinen Daten-Track.'), out = new Out();
+  let form2 = 0;
+  const one = [t];
+  await eachChunk(one, (d, n, _, p) => {
+    for (let i = 0; i < n; i++) {
+      if (p + i < t.gapIn) continue;
+      const o = i * RAW, m2 = d[o + 15] === 2;
+      if (m2 && d[o + 18] & 0x20) form2++;
+      out.write(d.subarray(o + (m2 ? 24 : 16), o + (m2 ? 24 : 16) + 2048));
+    }
+  });
+  if (one.mixed) fail(MIXED + ' Zieh sie zusammen mit dem Image hierher.');
+  const lost = [];
+  if (form2) lost.push(`${form2.toLocaleString('de-DE')} Sektoren mit Sprachausgabe, Musik oder Videos`);
+  if (tracks.length > 1) lost.push(`${tracks.length - 1} weitere Tracks (meist Musik)`);
+  if (lost.length) note('Diese ISO ist zum Spielen nicht geeignet. Es fehlen: ' + lost.join(' und ') + '. Nimm besser BIN + CUE oder CHD.', true);
+  return out.blob();
+}
+
+async function toEcm(tracks) {
+  const out = new Out(), pend = new Uint8Array(4 << 20);
+  let type = -1, count = 0, len = 0, crc = 0;
+  const head = (t, n) => {
+    n--; const b = [(n & 31) << 2 | t]; n = Math.floor(n / 32);
+    while (n) { b[b.length - 1] |= 0x80; b.push(n & 127); n = Math.floor(n / 128); }
+    out.write(Uint8Array.from(b));
+  };
+  const flush = () => { if (count) { head(type, count); out.write(pend.subarray(0, len)); } count = len = 0; };
+  const add = (t, n, ...data) => {
+    if (t !== type || len + RAW > pend.length) { flush(); type = t; }
+    for (const d of data) { pend.set(d, len); len += d.length; }
+    count += n;
+  };
+  out.write(Uint8Array.of(0x45, 0x43, 0x4D, 0));
+  await eachChunk(tracks, (d, n) => {
+    crc = edc(crc, d, 0, d.length);
+    for (let i = 0; i < n; i++) {
+      const s = d.subarray(i * RAW, (i + 1) * RAW);
+      if (hasSync(s, 0)) {
+        if (s[15] === 1 && !le32(s, 0x814) && !le32(s, 0x818) && edc(0, s, 0, 0x810) === le32(s, 0x810) && eccOk(s)) {
+          add(1, 1, s.subarray(12, 15), s.subarray(16, 2064)); continue;
+        }
+        if (s[15] === 2 && le32(s, 16) === le32(s, 20)) {
+          if (edc(0, s, 16, 0x818) === le32(s, 0x818) && eccOk(s)) { add(0, 16, s.subarray(0, 16)); add(2, 1, s.subarray(20, 0x818)); continue; }
+          if (edc(0, s, 16, 0x92C) === le32(s, 0x92C)) { add(0, 16, s.subarray(0, 16)); add(3, 1, s.subarray(20, 0x92C)); continue; }
+        }
+      }
+      add(0, RAW, s);
+    }
+  });
+  flush();
+  const end = Uint8Array.of(0xFC, 0xFF, 0xFF, 0xFF, 0x3F, 0, 0, 0, 0);
+  putLE(end, 5, crc); out.write(end);
+  return out.blob();
+}
+
+async function deflate(d) {
+  return new Uint8Array(await new Response(new Blob([d]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+}
+async function toChd(tracks) {
+  const PER = 8, HUNK = PER * 2448, out = new Out(), sha = new Sha1(), enc = new TextEncoder();
+  const zeroSub = await deflate(new Uint8Array(PER * 96));
+  const metas = tracks.map((t, i) => {
+    const type = t.type === 'AUDIO' ? 'AUDIO' : t.type + '_RAW';
+    return enc.encode(`TRACK:${i + 1} TYPE:${type} SUBTYPE:NONE FRAMES:${t.frames} PREGAP:${t.gapIn || t.gap} PGTYPE:${t.gapIn ? 'V' + type : t.gap ? type : 'MODE1'} PGSUB:NONE POSTGAP:0\0`);
+  });
+  const total = tracks.reduce((a, t) => a + Math.ceil(t.frames / 4) * 4, 0), count = Math.ceil(total / PER);
+  const raw = new Uint8Array(count * 12), rv = new DataView(raw.buffer);
+  const headSize = 124 + metas.reduce((a, m) => a + 16 + m.length, 0);
+  let buf = new Uint8Array(HUNK), fill = 0, index = 0, jobs = [];
+
+  async function pack(h) {
+    const base = new Uint8Array(PER * RAW); let map = 0;
+    for (let f = 0; f < PER; f++) {
+      const s = base.subarray(f * RAW, (f + 1) * RAW);
+      s.set(h.subarray(f * 2448, f * 2448 + RAW));
+      if (hasSync(s, 0) && eccOk(s)) { map |= 1 << f; s.fill(0, 0, 12); s.fill(0, 0x81C); }
+    }
+    const z = await deflate(base), n = 3 + z.length + zeroSub.length;
+    if (n >= HUNK) return h;
+    const r = new Uint8Array(n);
+    r[0] = map; r[1] = z.length >> 8; r[2] = z.length; r.set(z, 3); r.set(zeroSub, 3 + z.length);
+    return r;
+  }
+  async function drain() {
+    for (const { data, crc } of await Promise.all(jobs)) {
+      const p = index++ * 12, pos = headSize + out.size;
+      rv.setUint32(p, (data.length === HUNK ? 4 : 0) * 2 ** 24 + data.length);
+      rv.setUint16(p + 4, Math.floor(pos / 2 ** 32)); rv.setUint32(p + 6, pos % 2 ** 32); rv.setUint16(p + 10, crc);
+      out.write(data);
+    }
+    jobs = [];
+  }
+  async function emit() {
+    const h = buf; buf = new Uint8Array(HUNK);
+    sha.update(h.subarray(0, fill * 2448)); fill = 0;
+    jobs.push(pack(h).then(data => ({ data, crc: crc16(h) })));
+    if (jobs.length >= 64) await drain();
+  }
+  await eachChunk(tracks, async (d, n, t, p) => {
+    if (t.type === 'AUDIO') swap16(d);       // CHD speichert Audio als Big Endian
+    for (let i = 0; i < n; i++) { buf.set(d.subarray(i * RAW, (i + 1) * RAW), fill * 2448); if (++fill === PER) await emit(); }
+    if (p + n === t.frames) for (let k = t.frames; k % 4; k++) if (++fill === PER) await emit();
+  });
+  if (tracks.mixed) fail(MIXED + ' Zieh sie zusammen mit dem Image hierher.');
+  if (fill) await emit();
+  await drain();
+
+  // Blocktabelle: alle 16 Codes 4 Bit lang, damit ist jeder Code gleich seinem Wert.
+  const mapPos = headSize + out.size, bits = new Uint8Array(8 + count * 6 + 8);
+  let bp = 0;
+  const put = (val, n) => { while (n--) { if (val >> n & 1) bits[bp >> 3] |= 0x80 >> (bp & 7); bp++; } };
+  for (let i = 0; i < 16; i++) put(4, 4);
+  for (let i = 0; i < count; i++) put(raw[i * 12], 4);
+  for (let i = 0; i < count; i++) { if (raw[i * 12] === 0) put(rv.getUint32(i * 12) & 0xFFFFFF, 16); put(rv.getUint16(i * 12 + 10), 16); }
+  const mlen = bp + 7 >> 3, mh = new Uint8Array(16), mv = new DataView(mh.buffer);
+  mv.setUint32(0, mlen); mv.setUint16(4, 0); mv.setUint32(6, headSize); mv.setUint16(10, crc16(raw)); mh[12] = 16;
+  out.write(mh); out.write(bits.subarray(0, mlen));
+
+  const head = new Uint8Array(headSize), hv = new DataView(head.buffer), u64 = (p, x) => { hv.setUint32(p, Math.floor(x / 2 ** 32)); hv.setUint32(p + 4, x % 2 ** 32); };
+  head.set(enc.encode('MComprHD')); hv.setUint32(8, 124); hv.setUint32(12, 5); head.set(enc.encode('cdzl'), 16);
+  u64(32, total * 2448); u64(40, mapPos); u64(48, 124); hv.setUint32(56, HUNK); hv.setUint32(60, 2448);
+  const rawSha = sha.digest(), hashes = [];
+  let p = 124;
+  metas.forEach((m, i) => {
+    head.set(enc.encode('CHT2'), p); hv.setUint32(p + 4, 0x01000000 + m.length);
+    u64(p + 8, i + 1 < metas.length ? p + 16 + m.length : 0); head.set(m, p + 16);
+    p += 16 + m.length;
+    const e = new Uint8Array(24); e.set(enc.encode('CHT2')); e.set(new Sha1().update(m).digest(), 4); hashes.push(e);
+  });
+  hashes.sort((a, b) => { for (let i = 0; i < 24; i++) if (a[i] !== b[i]) return a[i] - b[i]; return 0; });
+  const all = new Sha1().update(rawSha); hashes.forEach(e => all.update(e));
+  head.set(rawSha, 64); head.set(all.digest(), 84);
+  return out.blob(head);
+}
+
+/* ---------- Spielinfos ---------- */
+const SERIAL = /\b([A-Z]{4})[_-]?(\d{3})\.?(\d{2})(?!\d)/i;
+async function gameInfo(tracks) {
+  const info = { tracks: tracks.length, frames: tracks.reduce((a, t) => a + t.frames + t.gap, 0),
+                 music: tracks.filter(t => t.type === 'AUDIO').reduce((a, t) => a + t.frames - t.gapIn, 0), size1: tracks[0].frames * RAW };
+  const t = tracks.find(x => x.type !== 'AUDIO');
+  if (!t) return info;
+  const sector = async n => {
+    if (n + t.gapIn >= t.frames) return new Uint8Array(2048);
+    const d = await t.read(n + t.gapIn, 1), o = d[15] === 2 ? 24 : 16;
+    return d.slice(o, o + 2048);
+  };
+  const text = (d, a, b) => String.fromCharCode(...d.subarray(a, b)).replace(/\0/g, ' ').trim();
+  const lic = text(await sector(4), 0, 160).replace(/\s+/g, '');
+  info.region = /EntertainmentEuro/i.test(lic) ? 'Europe' : /EntertainmentAmer/i.test(lic) ? 'USA' : /EntertainmentInc/i.test(lic) ? 'Japan' : undefined;
+  const pvd = await sector(16);
+  if (text(pvd, 1, 6) !== 'CD001') return info;
+  info.volume = text(pvd, 40, 72);
+  const date = text(pvd, 813, 821);
+  if (/^(19|20)\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(date)) info.date = `${date.slice(6)}.${date.slice(4, 6)}.${date.slice(0, 4)}`;
+
+  const root = le32(pvd, 158), len = Math.min(le32(pvd, 166), 64 * 2048), names = [];
+  let cnf;
+  for (let i = 0; i * 2048 < len; i++) {
+    const d = await sector(root + i);
+    for (let p = 0; p < 2048 && d[p]; p += d[p]) {
+      const name = text(d, p + 33, p + 33 + d[p + 32]).toUpperCase();
+      names.push(name);
+      if (name.startsWith('SYSTEM.CNF')) cnf = await sector(le32(d, p + 2));
+    }
+  }
+  const boot = cnf && text(cnf, 0, 2048).match(/BOOT\s*=\s*([^\r\n]+)/i)?.[1];
+  const m = boot?.match(SERIAL) ?? names.map(n => n.match(SERIAL)).find(Boolean);
+  if (m) {
+    info.serial = `${m[1].toUpperCase()}-${m[2]}${m[3]}`;
+    info.region ??= /^(S[LC]E[SD])/.test(info.serial) ? 'Europe' : /^(S[LC]US|LSP)/.test(info.serial) ? 'USA' : /^(S[LC]P[SM]|SIPS|PAPX|PCPX|ESPM)/.test(info.serial) ? 'Japan' : undefined;
+  }
+  return info;
+}
+
+/* ---------- Ablauf ---------- */
+let discs;
+async function openImage({ main, images }) {
+  const ext = main.name.replace(/\.ecm$/i, '').match(/\.([^.]+)$/)?.[1].toLowerCase();
+  if (ext === 'cue') discs = [await cueDisc(main, images)];
+  else if (ext === 'ccd') discs = [await ccdDisc(main, images)];
+  else if (ext === 'mds') discs = [await mdsDisc(main, images)];
+  else if (ext === 'chd') discs = [await chdDisc(main)];
+  else if (ext === 'pbp') discs = await pbpDiscs(main);
+  else discs = [await rawDisc(await open(main), main.name)];
+  const infos = [];
+  for (const d of discs) infos.push({ ...await gameInfo(d).catch(() => ({ tracks: d.length })), ...discs.meta });
+  return { infos };
+}
+let openNotes;
+async function convertImage({ target }) {
+  openNotes ??= notes; notes = [...openNotes];
+  const files = [];
+  for (const [disc, tracks] of discs.entries()) {
+    const blob = await { bin: toBin, chd: toChd, iso: toIso, ecm: toEcm }[target](tracks);
+    tracks.finish?.();
+    files.push({ disc, ext: { bin: '.bin', chd: '.chd', iso: '.iso', ecm: '.bin.ecm' }[target], blob });
+    if (target === 'bin' || target === 'ecm') {
+      if (tracks.mixed) note('Keine .cue erzeugt: ' + MIXED + ' Benutze diese.');
+      else files.push({ disc, ext: '.cue', cue: cueSheet(tracks) });
+    }
+  }
+  // Bei vollem Zwischenspeicher gehen Blobs still verloren: alles einmal anlesen.
+  for (const f of files) if (f.blob) for (let p = 0; p < f.blob.size; p += 16 << 20) await bytes(f.blob, p, 1);
+  return { files, notes, crcs: discs.map(d => d[0].crc) };
+}
+async function trackCrc({ disc }) {
+  const t = discs[disc][0];
+  if (t.crc === undefined) await eachChunk([t], () => {});
+  return { crc: t.crc };
+}
+onmessage = async ({ data }) => {
+  try { postMessage({ result: await { open: openImage, convert: convertImage, crc: trackCrc }[data.do](data) }); }
+  catch (e) { postMessage({ error: e.name === 'NotReadableError'
+    ? 'Der Browser konnte Daten nicht lesen. Meist ist sein Zwischenspeicher voll: Speichere fertige Dateien, entferne sie aus der Liste und versuch es noch einmal.'
+    : e.message || String(e) }); }
+};
+</script>
+
+<script>
+const workerUrl = URL.createObjectURL(new Blob([document.getElementById('worker').textContent], { type: 'text/javascript' }));
+const jobs = document.getElementById('jobs'), drop = document.getElementById('drop'), input = document.getElementById('file');
+let queue = Promise.resolve();
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+}
+const size = n => (n / 1048576).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' MB';
+
+const time = f => `${f / 4500 | 0}:${String((f / 75 | 0) % 60).padStart(2, '0')} min`;
+
+/* ---------- Benennung nach Redump: Titel (Region) (Sprachen) (Disc n) (Rev n) ---------- */
+const REGIONS = [[/^(europe|eu|eur|e|pal)$/i, 'Europe'], [/^(usa|us|u|ntsc-?u|america)$/i, 'USA'], [/^(japan|jp|jpn|j|ntsc-?j)$/i, 'Japan'],
+                 [/^(germany|de|g|ger)$/i, 'Germany'], [/^(france|fr|f)$/i, 'France'], [/^(spain|es|s)$/i, 'Spain'], [/^(italy|it|i)$/i, 'Italy'], [/^(uk)$/i, 'UK']];
+function cleanTitle(t) {
+  t = t.replace(/ß/g, 'ss').normalize('NFD').replace(/[\u0300-\u036f™®©]/g, '').replace(/\s*:\s*/g, ' - ')
+       .replace(/[\\/|]/g, '-').replace(/[?*<>"\x00-\x1f]/g, '').replace(/\s+/g, ' ').replace(/^[\s\-.]+|[\s\-.]+$/g, '');
+  if (t === t.toLowerCase()) t = t.replace(/(^|[ -])([a-z][a-z']*)/g, (_, a, w) => a + (/^(i{2,3}|iv|vi{0,3}|ix|xi{0,3})$/.test(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)));
+  return t.replace(/^(The|An?) (.+?)( - .*)?$/, (_, art, main, sub = '') => `${main}, ${art}${sub}`);
+}
+function redumpName(fileName, info, disc, discCount) {
+  let stem = fileName.replace(/\.ecm$/i, '').replace(/\.[a-z0-9]{2,4}$/i, '');
+  stem = stem.replace(/_+/g, ' ');
+  if (!stem.includes(' ')) stem = stem.replace(/\.+/g, ' ');
+  let region, langs, rev, nr = discCount > 1 ? disc + 1 : undefined;
+  const other = [];
+  stem = stem.replace(/[(\[]([^()\[\]]*)[)\]]/g, (_, tag) => {
+    tag = tag.trim();
+    const d = tag.match(/^(?:disc|disk|cd)\s*(\d+)/i), hit = REGIONS.find(([re]) => re.test(tag));
+    if (d) nr ??= +d[1];
+    else if (/^rev\s*\w+$/i.test(tag)) rev = tag.replace(/^rev\s*/i, 'Rev ');
+    else if (/^[A-Z][a-z]([,+][A-Z][a-z])+$/.test(tag)) langs = tag;
+    else if (hit) region = hit[1];
+    else if (/^[A-Z][a-z]+(, [A-Z][a-z]+)+$/.test(tag)) region = tag;
+    else if (tag && !/^(track\s*\d+|!|[a-z]{4}[-_ ]?\d{3}[. ]?\d{2}|psx|ps1|redump)$/i.test(tag)) other.push(tag);
+    return ' ';
+  }).replace(/[\s\-,]*\b(?:disc|disk|cd)\s*(\d)\b/i, (_, d) => { nr ??= +d; return ' '; })
+    .replace(/\b[a-z]{4}[-_ ]?\d{3}[. ]?\d{2}\b/i, ' ');
+  let title = cleanTitle(stem);
+  if (!title || /^(eboot|game|image|cdimage|disc|disk|track|psx|ps1|iso|spiel|unbenannt|untitled)[\s\-]*\d*$/i.test(title))
+    title = cleanTitle(info.title ?? '') || cleanTitle((info.volume ?? '').replace(/_/g, ' ')) || info.serial || title || 'Unbenannt';
+  // Genauere Angaben im Dateinamen (z. B. Germany) gehen vor, sonst zählt die Region im Image.
+  if (!region || ['USA', 'Japan', 'Europe'].includes(region)) region = info.region ?? region;
+  return [title, region, langs, nr && `Disc ${nr}`, rev, ...other].filter(Boolean).map((x, i) => i ? `(${x})` : x).join(' ');
+}
+
+/* ---------- Titelliste (libretro/Redump, CC BY-SA 4.0), wird nur auf Knopfdruck geladen ---------- */
+const DB_URL = 'https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/redump/Sony%20-%20PlayStation.dat';
+let db;
+async function loadDb() {
+  const res = await fetch(DB_URL, { referrerPolicy: 'no-referrer' });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const map = new Map();
+  for (const g of (await res.text()).split(/^game \(/m).slice(1)) {
+    const name = g.match(/^\tname "(.*)"/m)?.[1], serial = g.match(/^\tserial "([A-Z]{4}-\d{5})/m)?.[1], rom = g.match(/ size (\d+) crc ([0-9A-F]{8})/i);
+    if (!name || !serial || !rom) continue;
+    if (!map.has(serial)) map.set(serial, new Map());
+    map.get(serial).set(name, { name, size: +rom[1], crc: parseInt(rom[2], 16) });
+  }
+  if (!map.size) throw new Error('unbekanntes Format');
+  db = map;
+}
+async function lookup(job, i) {
+  const info = job.infos[i], ui = job.ui[i], list = [...db.get(info.serial)?.values() ?? []];
+  if (!list.length) { ui.db.textContent = 'Nicht in der Titelliste gefunden.'; return; }
+  let hits = list.filter(x => x.size === info.size1);
+  if (hits.length > 1 && job.crcs?.[i] === undefined && job.worker) {
+    ui.db.textContent = 'Mehrere Versionen möglich, Prüfsumme wird berechnet …';
+    const { crc } = await job.call({ do: 'crc', disc: i });
+    (job.crcs ??= [])[i] = crc;
+  }
+  const crc = job.crcs?.[i], exact = list.find(x => x.crc === crc && x.size === info.size1);
+  const nr = ui.name.value.match(/\(Disc \d+\)/)?.[0];
+  const best = exact ?? hits[0] ?? list.find(x => nr && x.name.includes(nr) && !x.name.includes('(Rev')) ?? list.find(x => !x.name.includes('(Rev')) ?? list[0];
+  if (!ui.edited) { ui.name.value = best.name; render(job); }
+  ui.db.textContent = best.name + (exact ? ' – Prüfsumme stimmt mit dem Original überein' : hits.length === 1 && crc === undefined ? ' – Größe passt'
+    : list.length > 1 ? ' – Version nicht eindeutig' : ' – Image weicht vom Original ab');
+}
+async function lookupAll(btn) {
+  if (!db) {
+    btn.disabled = true; btn.textContent = 'Titelliste wird geladen …';
+    try { await loadDb(); } catch (e) { btn.disabled = false; btn.textContent = 'Titelliste nicht erreichbar – noch einmal versuchen'; return; }
+  }
+  for (const job of all) if (job.infos) queue = queue.then(() => lookupJob(job));
+}
+async function lookupJob(job) {
+  if (!db || job.gone) return;
+  for (let i = 0; i < job.infos.length; i++) if (job.infos[i].serial)
+    await lookup(job, i).catch(e => job.ui[i].db.textContent = 'Nachschlagen fehlgeschlagen: ' + e.message);
+}
+
+/* ---------- Aufträge ---------- */
+const all = new Set();
+const FORMATS = [['bin', 'BIN + CUE', 'läuft überall'], ['chd', 'CHD', 'kleiner, ohne Verlust'], ['iso', 'ISO', 'nur Daten, ohne Musik und Videos'], ['ecm', 'ECM', 'nur zum Archivieren']];
+function formatButtons(onPick) {
+  const bar = el('div', 'formats');
+  for (const [key, name, hint] of FORMATS) {
+    const b = el('button', '', name);
+    b.type = 'button'; b.dataset.format = key; b.onclick = () => onPick(key);
+    b.append(el('small', '', hint)); bar.append(b);
+  }
+  return bar;
+}
+const REGION_DE = { Europe: 'Europa (BIOS: scph5502.bin)', USA: 'USA (BIOS: scph5501.bin)', Japan: 'Japan (BIOS: scph5500.bin)' };
+
+function createJob(group) {
+  const job = { ...group, ui: [], box: el('div', 'job'), head: el('div', 'name', group.main.name), status: el('p', '', 'Wartet …'), panel: el('div'), out: el('div') };
+  job.formats = formatButtons(target => pick(job, target));
+  job.box.append(job.head, job.status, job.panel, job.formats, job.out);
+  const rm = el('button', '', 'Aus Liste entfernen');
+  rm.onclick = () => { removeJob(job); showBulk(); };
+  job.box.append(rm);
+  jobs.append(job.box); all.add(job);
+  job.enable = on => job.formats.querySelectorAll('button').forEach(b => b.disabled = !on);
+  job.enable(false);
+  job.say = (text, cls = '') => { job.status.textContent = text; job.status.className = cls; };
+  // Ein Worker je Image: Er behält das geöffnete Image, bis die Umwandlung fertig ist.
+  job.worker = new Worker(workerUrl);
+  job.call = msg => new Promise((resolve, reject) => {
+    const bar = el('progress'); bar.max = 1; bar.value = 0; job.status.after(bar);
+    const end = (fn, v) => { bar.remove(); job.abort = null; fn(v); };
+    job.abort = () => end(reject, new Error('abgebrochen'));
+    job.worker.onerror = e => end(reject, new Error(e.message));
+    job.worker.onmessage = ({ data: m }) => {
+      if (m.progress !== undefined) { bar.value = m.progress; if (msg.do !== 'crc') job.say(m.text); }
+      else if (m.error) end(reject, new Error(m.error)); else end(resolve, m.result);
+    };
+    job.worker.postMessage(msg);
+  });
+  queue = queue.then(() => openJob(job)).then(() => lookupJob(job));
+  return job;
+}
+function removeJob(job) {
+  job.gone = true; job.abort?.(); job.worker?.terminate(); job.worker = null;
+  job.box.querySelectorAll('a[download]').forEach(a => URL.revokeObjectURL(a.href));
+  job.box.remove(); all.delete(job); pending = pending.filter(j => j !== job);
+}
+async function openJob(job) {
+  if (job.gone) return;
+  job.say('Wird gelesen …');
+  try {
+    const { infos } = await job.call({ do: 'open', main: job.main, images: job.images });
+    infos.forEach((info, i) => showInfo(job, info, i, infos.length));
+    job.infos = infos;
+    job.say('In welches Format umwandeln?'); job.enable(true); showBulk();
+  } catch (e) { job.infos = []; job.failed = true; job.formats.remove(); if (!job.gone) job.say('Fehler: ' + e.message, 'bad'); }
+}
+function showInfo(job, info, i, count) {
+  const ui = job.ui[i] = { db: el('dd') }, dl = el('dl');
+  const row = (k, v) => { if (v) { const dd = typeof v === 'string' ? el('dd', '', v) : v; dl.append(el('dt', '', k), dd); return dd; } };
+  if (info.icon && i === 0) { const img = el('img'); img.alt = ''; img.src = URL.createObjectURL(info.icon); img.onload = () => URL.revokeObjectURL(img.src); job.panel.append(img); }
+  if (count > 1) job.panel.append(el('h2', '', 'Disc ' + (i + 1)));
+  row('Titel', info.title);
+  if (info.serial) {
+    const a = el('a', 'plain', 'im Web suchen');
+    a.href = 'https://duckduckgo.com/?q=' + encodeURIComponent(`"${info.serial}" PS1`); a.target = '_blank'; a.rel = 'noopener noreferrer';
+    row('Seriennummer', info.serial).append(' (', a, ')');
+  } else row('Seriennummer', 'nicht gefunden');
+  row('Region', REGION_DE[info.region]);
+  row('Disc-Name', info.volume);
+  row('Erstellt am', info.date);
+  row('Inhalt', (info.tracks === 1 ? '1 Track' : info.tracks + ' Tracks') + (info.frames ? ', ' + time(info.frames) : '') + (info.music ? `, davon ${time(info.music)} Musik` : ''));
+  if (info.serial) {
+    row('Titelliste', ui.db);
+    const b = el('button', 'inline', db ? '' : 'Offiziellen Titel nachschlagen');
+    b.title = 'Lädt einmalig etwa 4 MB von GitHub. Angaben über dein Spiel werden nicht übertragen.';
+    b.onclick = () => lookupAll(b);
+    ui.db.append(b);
+  }
+  const label = el('label', 'fn', 'Dateiname');
+  ui.name = el('input'); ui.name.type = 'text'; ui.name.spellcheck = false; ui.name.value = redumpName(job.main.name, info, i, count);
+  ui.name.oninput = () => { ui.edited = true; render(job); };
+  label.append(ui.name);
+  job.panel.append(dl, label);
+}
+
+function pick(job, target) {
+  pending = pending.filter(j => j !== job); showBulk();
+  job.enable(false); job.say('Wartet …');
+  queue = queue.then(() => convertJob(job, target));
+}
+async function convertJob(job, target) {
+  if (job.gone) return;
+  job.head.textContent = `${job.main.name} → ${FORMATS.find(f => f[0] === target)[1]}`;
+  job.formats.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.format === target));
+  job.out.querySelectorAll('a').forEach(a => URL.revokeObjectURL(a.href));
+  job.out.replaceChildren(); job.files = null;
+  job.say('Wird umgewandelt …');
+  try {
+    const { files, notes, crcs } = await job.call({ do: 'convert', target });
+    if (job.gone) return;
+    const bad = notes.some(n => n.bad);
+    job.files = files; job.crcs = crcs;
+    job.say(`${bad ? 'Fertig, aber mit Problemen' : 'Fertig'} (${size(files.reduce((a, f) => a + (f.blob?.size ?? 0), 0))}).`, bad ? 'bad' : 'ok');
+    job.links = el('div');
+    job.out.append(job.links, ...notes.map(n => el('p', n.bad ? 'bad' : '', n.text)));
+    render(job);
+  } catch (e) { if (!job.gone) job.say('Fehler: ' + e.message, 'bad'); }
+  job.enable(true);
+  await lookupJob(job);
+}
+// Setzt die Speichern-Knöpfe mit dem aktuellen Dateinamen; die .cue muss denselben Namen nennen.
+function render(job) {
+  if (!job.files) return;
+  job.links.querySelectorAll('a').forEach(a => URL.revokeObjectURL(a.href));
+  job.links.replaceChildren(...job.files.map(f => {
+    const name = job.ui[f.disc].name.value.replace(/[\\/:*?"<>|\x00-\x1f]/g, '').trim() || 'Unbenannt', a = el('a', '', name + f.ext + ' speichern');
+    a.href = URL.createObjectURL(f.blob ?? new Blob([`FILE "${name}.bin" BINARY\r\n${f.cue}`], { type: 'application/octet-stream' }));
+    a.download = name + f.ext;
+    return a;
+  }));
+}
+
+// Ordnet CUE/CCD/MDS ihre Image-Dateien zu; der Rest wird einzeln umgewandelt.
+async function group(files) {
+  const ext = f => f.name.replace(/\.ecm$/i, '').split('.').pop().toLowerCase(), stem = f => f.name.replace(/\.ecm$/i, '').replace(/\.[^.]+$/, '').toLowerCase();
+  const sheets = files.filter(f => ['cue', 'ccd', 'mds'].includes(ext(f))), images = files.filter(f => ['bin', 'img', 'iso', 'mdf'].includes(ext(f)));
+  const used = new Set(sheets), out = [];
+  for (const s of sheets) {
+    let mine;
+    if (ext(s) === 'cue') {
+      const text = new TextDecoder().decode(await s.arrayBuffer()), latin = new TextDecoder('windows-1252').decode(await s.arrayBuffer());
+      const want = new Set([text, latin].flatMap(t => [...t.matchAll(/^\s*FILE\s+(?:"(.*)"|(.*?))\s+\S+\s*$/gim)])
+        .map(m => (m[1] ?? m[2]).split(/[\\/]/).pop().toLowerCase().replace(/\.ecm$/, '')));
+      mine = images.filter(f => want.has(f.name.toLowerCase().replace(/\.ecm$/, '')));
+    } else mine = images.filter(f => stem(f) === stem(s));
+    if (!mine.length && sheets.length === 1 && images.length === 1) mine = [...images];
+    mine.forEach(f => used.add(f));
+    out.push({ main: s, images: mine });
+  }
+  for (const f of files) if (!used.has(f) && !['sub', 'sbi', 'm3u', 'txt'].includes(ext(f))) out.push({ main: f, images: [] });
+  return out;
+}
+
+// Images, für die noch kein Format gewählt wurde. Ab zwei gibt es Knöpfe für alle zusammen.
+let pending = [];
+const bulk = document.getElementById('bulk'), bulkText = el('p', 'name');
+bulk.append(bulkText, formatButtons(target => ready().forEach(job => pick(job, target))));
+const ready = () => pending.filter(j => j.infos?.length);
+function showBulk() {
+  const n = ready().length;
+  bulk.hidden = n < 2;
+  bulkText.textContent = `${n} Images warten. Alle umwandeln in:`;
+}
+
+async function add(files) {
+  if (!files.length) return;
+  // Wartende Dateien neu zuordnen, falls z. B. die .cue erst nach der .bin kommt.
+  const groups = await group([...pending.flatMap(j => [j.main, ...j.images]), ...files]), old = pending, next = [];
+  for (const g of groups) {
+    const same = old.find(j => j.main === g.main && j.images.length === g.images.length && j.images.every(f => g.images.includes(f)));
+    next.push(same ?? g);
+  }
+  old.filter(j => !next.includes(j)).forEach(removeJob);
+  pending = next.filter(j => j.box);
+  for (const g of next) if (!g.box) pending.push(createJob(g));
+  showBulk();
+}
+input.onchange = () => { add([...input.files]); input.value = ''; };
+addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) drop.classList.remove('over'); });
+addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); add([...e.dataTransfer.files]); });
+</script>
+</body>
+</html>
