@@ -3,13 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PS1-Image-Konverter</title>
+<title>discshift – PS1-Image-Konverter</title>
 <style>
   :root { color-scheme: light dark; --line: light-dark(#c5cad3, #454b57); --soft: light-dark(#f3f5f8, #22262e);
           --accent: light-dark(#1f5fbf, #7db0ff); --ok: light-dark(#1b7a3d, #6fd08f); --bad: light-dark(#b3261e, #ff8f87); }
   body { font: 16px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 0 auto; padding: 2rem 1rem;
          background: light-dark(#fff, #181b21); color: light-dark(#1b1e24, #e7e9ee); }
   h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+  .sub { margin: 0 0 .75rem; opacity: .75; }
   #drop { display: block; margin: 1.5rem 0; padding: 2.25rem 1rem; text-align: center; cursor: pointer;
           border: 2px dashed var(--line); border-radius: 10px; background: var(--soft); }
   #drop.over, #drop:focus-within { border-color: var(--accent); }
@@ -44,7 +45,8 @@
 </style>
 </head>
 <body>
-<h1>PS1-Image-Konverter</h1>
+<h1>discshift</h1>
+<p class="sub">PS1-Image-Konverter</p>
 <p>Liest BIN/CUE, ISO, ECM, CHD, PBP, IMG/CCD und MDF/MDS. Deine Spiele bleiben auf deinem Rechner.</p>
 
 <label id="drop">
