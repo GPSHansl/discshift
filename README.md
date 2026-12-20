@@ -1,4 +1,4 @@
-<img src="logo.svg" alt="" width="96" align="right">
+<p align="center"><img src="banner.svg" alt="discshift – PS1-Disc-Images umwandeln, direkt im Browser" width="100%"></p>
 
 # discshift – PS1-Image-Konverter
 
