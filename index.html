@@ -33,6 +33,11 @@
   .formats button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--accent); }
   .formats small { display: block; color: light-dark(#555c69, #a9b0bd); }
   #bulk { margin-bottom: 1rem; }
+  #mem { margin: 0 0 1rem; font-size: .95rem; opacity: .8; }
+  .free { margin: .75rem 0 .25rem; padding: .6rem .8rem; border-radius: 6px; background: var(--soft); }
+  .free p { margin: 0 0 .4rem; }
+  .free button { margin: 0 .5rem 0 0; padding: .3rem .8rem; border: 1px solid var(--accent); border-radius: 6px;
+                 color: var(--accent); text-decoration: none; }
   .job button.inline { margin: 0; padding: 0; color: var(--accent); text-align: left; }
   .job img { float: right; max-width: 9rem; margin: 0 0 .5rem 1rem; border-radius: 6px; }
   .job h2 { font-size: 1rem; margin: 1rem 0 .25rem; }
@@ -41,6 +46,7 @@
   .fn { display: block; font-size: .95rem; margin-bottom: .75rem; }
   .fn input { display: block; box-sizing: border-box; width: 100%; font: inherit; padding: .4rem .6rem; margin-top: .2rem;
               border: 1px solid var(--line); border-radius: 6px; background: var(--soft); color: inherit; }
+  .job a.done::before { content: '✓ '; }
   .job a:hover { background: var(--soft); }
 </style>
 </head>
@@ -54,6 +60,7 @@
   <strong>Dateien hierher ziehen</strong><br>oder klicken, um sie auszuwählen<br>
   <small>CUE, CCD oder MDS immer zusammen mit den zugehörigen Image-Dateien</small>
 </label>
+<p id="mem" hidden></p>
 <div id="bulk" hidden></div>
 <div id="jobs" aria-live="polite"></div>
 
@@ -1060,7 +1067,7 @@ function el(tag, cls, text) {
   if (text) e.textContent = text;
   return e;
 }
-const size = n => (n / 1048576).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' MB';
+const size = n => n >= 1e9 ? (n / 1073741824).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' GB' : (n / 1048576).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' MB';
 
 const time = f => `${f / 4500 | 0}:${String((f / 75 | 0) % 60).padStart(2, '0')} min`;
 
@@ -1188,7 +1195,7 @@ function createJob(group) {
 function removeJob(job) {
   job.gone = true; job.abort?.(); job.worker?.terminate(); job.worker = null;
   job.box.querySelectorAll('a[download]').forEach(a => URL.revokeObjectURL(a.href));
-  job.box.remove(); all.delete(job); pending = pending.filter(j => j !== job);
+  job.box.remove(); all.delete(job); pending = pending.filter(j => j !== job); showMem();
 }
 async function openJob(job) {
   if (job.gone) return;
@@ -1239,7 +1246,7 @@ async function convertJob(job, target) {
   job.head.textContent = `${job.main.name} → ${FORMATS.find(f => f[0] === target)[1]}`;
   job.formats.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.format === target));
   job.out.querySelectorAll('a').forEach(a => URL.revokeObjectURL(a.href));
-  job.out.replaceChildren(); job.files = null;
+  job.out.replaceChildren(); job.files = null; job.saved = new Set(); showMem();
   job.say('Wird umgewandelt …');
   try {
     const { files, notes, crcs } = await job.call({ do: 'convert', target });
@@ -1249,7 +1256,7 @@ async function convertJob(job, target) {
     job.say(`${bad ? 'Fertig, aber mit Problemen' : 'Fertig'} (${size(files.reduce((a, f) => a + (f.blob?.size ?? 0), 0))}).`, bad ? 'bad' : 'ok');
     job.links = el('div');
     job.out.append(job.links, ...notes.map(n => el('p', n.bad ? 'bad' : '', n.text)));
-    render(job);
+    render(job); showMem();
   } catch (e) { if (!job.gone) job.say('Fehler: ' + e.message, 'bad'); }
   job.enable(true);
   await lookupJob(job);
@@ -1258,12 +1265,57 @@ async function convertJob(job, target) {
 function render(job) {
   if (!job.files) return;
   job.links.querySelectorAll('a').forEach(a => URL.revokeObjectURL(a.href));
-  job.links.replaceChildren(...job.files.map(f => {
+  job.links.replaceChildren(...job.files.map((f, i) => {
     const name = job.ui[f.disc].name.value.replace(/[\\/:*?"<>|\x00-\x1f]/g, '').trim() || 'Unbenannt', a = el('a', '', name + f.ext + ' speichern');
     a.href = URL.createObjectURL(f.blob ?? new Blob([`FILE "${name}.bin" BINARY\r\n${f.cue}`], { type: 'application/octet-stream' }));
     a.download = name + f.ext;
+    if (job.saved.has(i)) a.classList.add('done');
+    a.onclick = e => saveFile(e, job, i, a);
     return a;
   }));
+}
+// Mit Dateidialog (Chrome, Edge) wissen wir, wann die Datei wirklich geschrieben ist; sonst zählt der Klick.
+async function saveFile(e, job, i, a) {
+  if (window.showSaveFilePicker) {
+    e.preventDefault();
+    let handle;
+    try { handle = await showSaveFilePicker({ suggestedName: a.download }); } catch { return; }
+    const label = a.textContent;
+    a.textContent = a.download + ' wird gespeichert …';
+    try {
+      const blob = await (await fetch(a.href)).blob();
+      await blob.stream().pipeTo(await handle.createWritable());
+    } catch (err) { a.textContent = label; job.say('Speichern fehlgeschlagen: ' + err.message, 'bad'); return; }
+    a.textContent = label;
+  }
+  a.classList.add('done');
+  job.saved.add(i);
+  if (job.files && job.saved.size === job.files.length) askFree(job);
+}
+function askFree(job) {
+  if (job.box.querySelector('.free')) return;
+  const box = el('div', 'free'), yes = el('button', '', 'Freigeben'), no = el('button', '', 'Behalten');
+  box.append(el('p', '', 'Alle Dateien gespeichert – Speicher freigeben?'), yes, no);
+  yes.onclick = () => releaseJob(job);
+  no.onclick = () => box.remove();
+  job.out.prepend(box);
+  yes.focus();
+}
+// Gibt das Ergebnis und das geöffnete Image frei; übrig bleibt eine kurze Zeile.
+function releaseJob(job) {
+  const names = [...job.links.querySelectorAll('a')].map(a => a.download);
+  job.links.querySelectorAll('a').forEach(a => URL.revokeObjectURL(a.href));
+  job.files = null; job.worker?.terminate(); job.worker = null;
+  job.panel.remove(); job.formats.remove(); job.out.remove();
+  job.head.textContent = names[0].replace(/\.(bin\.ecm|bin|chd|iso|cue)$/i, '');
+  job.say('Gespeichert und freigegeben: ' + names.join(', '), 'ok');
+  showMem();
+}
+const memLine = document.getElementById('mem');
+function showMem() {
+  const open = [...all].filter(j => j.files), bytes = open.reduce((a, j) => a + j.files.reduce((b, f) => b + (f.blob?.size ?? 0), 0), 0);
+  memLine.hidden = !open.length;
+  memLine.textContent = `Im Browser belegt: ${size(bytes)} durch ${open.length === 1 ? '1 umgewandeltes Spiel' : open.length + ' umgewandelte Spiele'}.`;
 }
 
 // Ordnet CUE/CCD/MDS ihre Image-Dateien zu; der Rest wird einzeln umgewandelt.
