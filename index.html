@@ -4,65 +4,127 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>discshift – PS1-Image-Konverter</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Cdefs%3E%3CradialGradient%20id%3D%22d%22%20cx%3D%22.35%22%20cy%3D%22.3%22%20r%3D%22.8%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23fbfbfa%22/%3E%3Cstop%20offset%3D%22.55%22%20stop-color%3D%22%23d3d3d6%22/%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23a7a8ae%22/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle%20cx%3D%2232%22%20cy%3D%2232%22%20r%3D%2230%22%20fill%3D%22url%28%23d%29%22%20stroke%3D%22%236f7075%22%20stroke-width%3D%222%22/%3E%3Cg%20fill%3D%22none%22%20stroke-width%3D%225%22%20stroke-linecap%3D%22round%22%3E%3Cpath%20d%3D%22M35.47%2012.30A20%2020%200%200%201%2051.02%2025.82%22%20stroke%3D%22%233fae7a%22/%3E%3Cpath%20d%3D%22M51.70%2035.47A20%2020%200%200%201%2038.18%2051.02%22%20stroke%3D%22%23e0525a%22/%3E%3Cpath%20d%3D%22M28.53%2051.70A20%2020%200%200%201%2012.98%2038.18%22%20stroke%3D%22%234f7fd0%22/%3E%3Cpath%20d%3D%22M12.30%2028.53A20%2020%200%200%201%2025.82%2012.98%22%20stroke%3D%22%23d97ab5%22/%3E%3C/g%3E%3Cpath%20d%3D%22M53.18%2032.48L55.30%2024.43L46.74%2027.21Z%22%20fill%3D%22%233fae7a%22/%3E%3Cpath%20d%3D%22M31.52%2053.18L39.57%2055.30L36.79%2046.74Z%22%20fill%3D%22%23e0525a%22/%3E%3Cpath%20d%3D%22M10.82%2031.52L8.70%2039.57L17.26%2036.79Z%22%20fill%3D%22%234f7fd0%22/%3E%3Cpath%20d%3D%22M32.48%2010.82L24.43%208.70L27.21%2017.26Z%22%20fill%3D%22%23d97ab5%22/%3E%3Ccircle%20cx%3D%2232%22%20cy%3D%2232%22%20r%3D%227.5%22%20fill%3D%22%23e6e5e1%22%20stroke%3D%22%236f7075%22%20stroke-width%3D%222%22/%3E%3C/svg%3E">
 <style>
-  :root { color-scheme: light dark; --line: light-dark(#c5cad3, #454b57); --soft: light-dark(#f3f5f8, #22262e);
-          --accent: light-dark(#1f5fbf, #7db0ff); --ok: light-dark(#1b7a3d, #6fd08f); --bad: light-dark(#b3261e, #ff8f87); }
-  body { font: 16px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 0 auto; padding: 2rem 1rem;
-         background: light-dark(#fff, #181b21); color: light-dark(#1b1e24, #e7e9ee); }
-  h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
-  .sub { margin: 0 0 .75rem; opacity: .75; }
-  #drop { display: block; margin: 1.5rem 0; padding: 2.25rem 1rem; text-align: center; cursor: pointer;
-          border: 2px dashed var(--line); border-radius: 10px; background: var(--soft); }
-  #drop.over, #drop:focus-within { border-color: var(--accent); }
+  /* Farben angelehnt an das graue Konsolengehäuse und die vier bunten Controller-Tasten */
+  :root { color-scheme: light; --body: #e6e5e1; --card: #f6f5f2; --line: #c8c7c1; --text: #34353a; --muted: #6a6b70;
+          --dark: #77787d; --green: #2f9566; --red: #d0434b; --blue: #3d6cc0; --pink: #c9609f; }
+  * { box-sizing: border-box; }
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0; background: var(--body); color: var(--text); }
+  header { background: linear-gradient(#a4a5aa, #8f9095); color: #fff; border-bottom: 4px solid #6f7075; }
+  .bar { max-width: 44rem; margin: 0 auto; padding: .9rem 1rem; display: flex; align-items: center; gap: .9rem; }
+  .bar svg { width: 3.25rem; height: 3.25rem; flex: none; filter: drop-shadow(0 1px 2px #0004); }
+  h1 { font-size: 1.7rem; margin: 0; line-height: 1.1; letter-spacing: .02em; text-shadow: 0 1px 2px #0005; }
+  .sub { margin: .1rem 0 0; font-size: .95rem; opacity: .92; }
+  main { max-width: 44rem; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
+
+  #steps { display: flex; gap: .35rem; list-style: none; padding: 0; margin: 0 0 1.25rem; counter-reset: s; }
+  #steps li { flex: 1; counter-increment: s; font-size: .85rem; color: var(--muted); text-align: center; }
+  #steps li::before { content: counter(s); display: block; width: 2rem; height: 2rem; margin: 0 auto .3rem; border-radius: 50%;
+                      line-height: 2rem; font-weight: 700; background: var(--card); border: 2px solid var(--line); color: var(--muted); }
+  #steps li.current { color: var(--text); font-weight: 600; }
+  #steps li:nth-child(1).current::before, #steps li:nth-child(1).done::before { background: var(--green); border-color: var(--green); color: #fff; }
+  #steps li:nth-child(2).current::before, #steps li:nth-child(2).done::before { background: var(--red); border-color: var(--red); color: #fff; }
+  #steps li:nth-child(3).current::before, #steps li:nth-child(3).done::before { background: var(--blue); border-color: var(--blue); color: #fff; }
+  #steps li:nth-child(4).current::before, #steps li:nth-child(4).done::before { background: var(--pink); border-color: var(--pink); color: #fff; }
+  #steps li.done::before { content: '✓'; }
+
+  .step { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 1.25rem; box-shadow: 0 2px 0 #0000000f; }
+  .step h2 { font-size: 1.2rem; margin: 0 0 .75rem; outline: none; }
+  .step p { margin: .5rem 0; }
+  #drop { display: block; padding: 2.5rem 1rem; text-align: center; cursor: pointer; border: 2px dashed #a9a8a2;
+          border-radius: 12px; background: #fff; transition: border-color .15s, background .15s; }
+  #drop.over, #drop:focus-within { border-color: var(--blue); background: #eef3fc; }
   #drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-  .job { border: 1px solid var(--line); border-radius: 10px; padding: 1rem; margin-bottom: 1rem; }
-  .name { font-weight: 600; overflow-wrap: anywhere; }
-  .job p { margin: .5rem 0; }
-  progress { width: 100%; accent-color: var(--accent); }
-  .ok { color: var(--ok); } .bad { color: var(--bad); }
-  .job a { display: inline-block; margin: .25rem .5rem 0 0; padding: .4rem .9rem; border-radius: 6px;
-           border: 1px solid var(--accent); color: var(--accent); text-decoration: none; overflow-wrap: anywhere; }
-  .job button { font: inherit; margin: .25rem 0 0; padding: .4rem .5rem; border: 0; background: none; color: inherit;
-                text-decoration: underline; cursor: pointer; }
-  .job a.plain { margin: 0; padding: 0; border: 0; text-decoration: underline; }
-  .formats { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .5rem; margin: .25rem 0 .75rem; }
-  .formats button { margin: 0; padding: .5rem .6rem; border: 1px solid var(--accent); border-radius: 6px; background: none; font: inherit;
-                    color: var(--accent); text-decoration: none; cursor: pointer; line-height: 1.3; }
-  .formats button:hover:enabled { background: var(--soft); }
-  .formats button:disabled { opacity: .45; cursor: default; }
-  .formats button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--accent); }
-  .formats small { display: block; color: light-dark(#555c69, #a9b0bd); }
-  #bulk { margin-bottom: 1rem; }
-  #mem { margin: 0 0 1rem; font-size: .95rem; opacity: .8; }
-  .free { margin: .75rem 0 .25rem; padding: .6rem .8rem; border-radius: 6px; background: var(--soft); }
-  .free p { margin: 0 0 .4rem; }
-  .free button { margin: 0 .5rem 0 0; padding: .3rem .8rem; border: 1px solid var(--accent); border-radius: 6px;
-                 color: var(--accent); text-decoration: none; }
-  .job button.inline { margin: 0; padding: 0; color: var(--accent); text-align: left; }
-  .job img { float: right; max-width: 9rem; margin: 0 0 .5rem 1rem; border-radius: 6px; }
-  .job h2 { font-size: 1rem; margin: 1rem 0 .25rem; }
-  dl { display: grid; grid-template-columns: max-content 1fr; gap: .15rem 1rem; margin: .75rem 0; font-size: .95rem; }
-  dt { opacity: .75; } dd { margin: 0; overflow-wrap: anywhere; }
-  .fn { display: block; font-size: .95rem; margin-bottom: .75rem; }
-  .fn input { display: block; box-sizing: border-box; width: 100%; font: inherit; padding: .4rem .6rem; margin-top: .2rem;
-              border: 1px solid var(--line); border-radius: 6px; background: var(--soft); color: inherit; }
-  .job a.done::before { content: '✓ '; }
-  .job a:hover { background: var(--soft); }
+  #drop strong { font-size: 1.1rem; }
+  #drop small { display: block; margin-top: .4rem; color: var(--muted); }
+  .msg { padding: .6rem .8rem; border-radius: 8px; margin: .75rem 0 0; }
+  .msg.ok { background: #e2f3ea; color: #1f6b47; } .msg.bad { background: #fbe5e6; color: #9b2a31; } .msg.info { background: #e9eef8; color: #2b4d8c; }
+  .ok { color: var(--green); } .bad { color: var(--red); }
+  progress { width: 100%; height: .8rem; accent-color: var(--blue); }
+
+  #info img { float: right; max-width: 8rem; margin: 0 0 .5rem 1rem; border-radius: 8px; }
+  #info h3 { font-size: 1rem; margin: 1rem 0 .25rem; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: .15rem 1rem; margin: .5rem 0 .75rem; font-size: .95rem; }
+  dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
+  .fn { display: block; font-size: .95rem; margin-bottom: .75rem; color: var(--muted); }
+  .fn input { display: block; width: 100%; font: inherit; color: var(--text); padding: .45rem .65rem; margin-top: .2rem;
+              border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  .fn input:focus { outline: 2px solid var(--blue); border-color: var(--blue); }
+
+  button, .save { font: inherit; cursor: pointer; }
+  .link { border: 0; background: none; padding: 0; color: var(--blue); text-decoration: underline; }
+  a { color: var(--blue); }
+  .formats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .6rem; margin: .5rem 0 1rem; }
+  .formats button { padding: .7rem .6rem; border: 2px solid var(--line); border-left-width: 6px; border-radius: 10px;
+                    background: #fff; color: var(--text); font-weight: 600; line-height: 1.3; text-align: left; }
+  .formats button:hover { background: #f0efea; }
+  .formats button:nth-child(1) { border-left-color: var(--green); } .formats button:nth-child(2) { border-left-color: var(--red); }
+  .formats button:nth-child(3) { border-left-color: var(--blue); } .formats button:nth-child(4) { border-left-color: var(--pink); }
+  .formats small { display: block; font-weight: 400; color: var(--muted); }
+  .actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin-top: 1rem; }
+  .primary { padding: .6rem 1.2rem; border: 0; border-radius: 10px; background: var(--blue); color: #fff; font-weight: 600; }
+  .primary:hover { filter: brightness(1.08); }
+  .primary.ready { background: var(--green); }
+  .secondary { padding: .55rem 1rem; border: 2px solid var(--line); border-radius: 10px; background: #fff; color: var(--text); }
+  #links { display: flex; flex-direction: column; gap: .5rem; margin: .75rem 0; }
+  .save { display: block; padding: .6rem .9rem; border: 2px solid var(--blue); border-radius: 10px; background: #fff;
+          color: var(--blue); text-decoration: none; font-weight: 600; overflow-wrap: anywhere; }
+  .save:hover { background: #eef3fc; }
+  .save.done { border-color: var(--green); color: var(--green); }
+  .save.done::before { content: '✓ '; }
+  footer { max-width: 44rem; margin: 0 auto; padding: 0 1rem 2rem; font-size: .85rem; color: var(--muted); }
 </style>
 </head>
 <body>
-<h1>discshift</h1>
-<p class="sub">PS1-Image-Konverter</p>
-<p>Liest BIN/CUE, ISO, ECM, CHD, PBP, IMG/CCD und MDF/MDS. Deine Spiele bleiben auf deinem Rechner.</p>
+<header><div class="bar">
+<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><radialGradient id="d" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#fbfbfa"/><stop offset=".55" stop-color="#d3d3d6"/><stop offset="1" stop-color="#a7a8ae"/></radialGradient></defs><circle cx="32" cy="32" r="30" fill="url(#d)" stroke="#6f7075" stroke-width="2"/><g fill="none" stroke-width="5" stroke-linecap="round"><path d="M35.47 12.30A20 20 0 0 1 51.02 25.82" stroke="#3fae7a"/><path d="M51.70 35.47A20 20 0 0 1 38.18 51.02" stroke="#e0525a"/><path d="M28.53 51.70A20 20 0 0 1 12.98 38.18" stroke="#4f7fd0"/><path d="M12.30 28.53A20 20 0 0 1 25.82 12.98" stroke="#d97ab5"/></g><path d="M53.18 32.48L55.30 24.43L46.74 27.21Z" fill="#3fae7a"/><path d="M31.52 53.18L39.57 55.30L36.79 46.74Z" fill="#e0525a"/><path d="M10.82 31.52L8.70 39.57L17.26 36.79Z" fill="#4f7fd0"/><path d="M32.48 10.82L24.43 8.70L27.21 17.26Z" fill="#d97ab5"/><circle cx="32" cy="32" r="7.5" fill="#e6e5e1" stroke="#6f7075" stroke-width="2"/></svg>
+<div><h1>discshift</h1><p class="sub">PS1-Image-Konverter – deine Spiele bleiben auf deinem Rechner</p></div>
+</div></header>
 
-<label id="drop">
-  <input type="file" id="file" multiple>
-  <strong>Dateien hierher ziehen</strong><br>oder klicken, um sie auszuwählen<br>
-  <small>CUE, CCD oder MDS immer zusammen mit den zugehörigen Image-Dateien</small>
-</label>
-<p id="mem" hidden></p>
-<div id="bulk" hidden></div>
-<div id="jobs" aria-live="polite"></div>
+<main>
+<ol id="steps"><li>Spiel laden</li><li>Prüfen &amp; Format</li><li>Umwandeln</li><li>Speichern</li></ol>
+
+<section class="step" id="s1">
+  <h2 tabindex="-1">Spiel laden</h2>
+  <label id="drop">
+    <input type="file" id="file" multiple>
+    <strong>Ein Spiel hierher ziehen</strong><br>oder klicken, um es auszuwählen
+    <small>BIN/CUE, ISO, ECM, CHD, PBP, IMG/CCD oder MDF/MDS.<br>CUE, CCD oder MDS immer zusammen mit den zugehörigen Image-Dateien.</small>
+  </label>
+  <div id="loading" hidden><p id="loadText">Wird gelesen …</p><progress id="loadBar" max="1" value="0"></progress></div>
+  <p id="msg1" class="msg" hidden></p>
+</section>
+
+<section class="step" id="s2" hidden>
+  <h2 tabindex="-1">Prüfen &amp; Format wählen</h2>
+  <div id="info"></div>
+  <p><strong>In welches Format umwandeln?</strong></p>
+  <div class="formats" id="formats"></div>
+  <p id="msg2" class="msg bad" hidden></p>
+  <div class="actions"><button class="secondary" id="other1">Anderes Spiel laden</button></div>
+</section>
+
+<section class="step" id="s3" hidden>
+  <h2 tabindex="-1">Umwandeln</h2>
+  <p id="convText">Wird umgewandelt …</p>
+  <progress id="convBar" max="1" value="0"></progress>
+  <div class="actions"><button class="secondary" id="cancel">Abbrechen</button></div>
+</section>
+
+<section class="step" id="s4" hidden>
+  <h2 tabindex="-1">Speichern</h2>
+  <p id="result"></p>
+  <div id="notes"></div>
+  <div id="links"></div>
+  <p id="titleState" class="msg info" hidden></p>
+  <div class="actions">
+    <button class="primary" id="finish">Fertig – Speicher freigeben</button>
+    <button class="secondary" id="back">Anderes Format wählen</button>
+  </div>
+</section>
+</main>
+<footer>Titelliste auf Wunsch aus der <a href="https://github.com/libretro/libretro-database" target="_blank" rel="noopener">libretro-database</a> (CC BY-SA 4.0). Quellcode: <a href="https://github.com/GPSHansl/discshift" target="_blank" rel="noopener">github.com/GPSHansl/discshift</a></footer>
 
 <!-- Läuft als Worker, damit die Seite bei großen Images bedienbar bleibt. -->
 <script type="text/plain" id="worker">
@@ -1058,8 +1120,7 @@ onmessage = async ({ data }) => {
 
 <script>
 const workerUrl = URL.createObjectURL(new Blob([document.getElementById('worker').textContent], { type: 'text/javascript' }));
-const jobs = document.getElementById('jobs'), drop = document.getElementById('drop'), input = document.getElementById('file');
-let queue = Promise.resolve();
+const $ = id => document.getElementById(id);
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -1138,83 +1199,92 @@ async function lookup(job, i) {
   ui.db.textContent = best.name + (exact ? ' – Prüfsumme stimmt mit dem Original überein' : hits.length === 1 && crc === undefined ? ' – Größe passt'
     : list.length > 1 ? ' – Version nicht eindeutig' : ' – Image weicht vom Original ab');
 }
-async function lookupAll(btn) {
+
+async function lookupTitles(btn) {
   if (!db) {
     btn.disabled = true; btn.textContent = 'Titelliste wird geladen …';
     try { await loadDb(); } catch (e) { btn.disabled = false; btn.textContent = 'Titelliste nicht erreichbar – noch einmal versuchen'; return; }
   }
-  for (const job of all) if (job.infos) queue = queue.then(() => lookupJob(job));
+  if (job) await lookupJob(job);
 }
-async function lookupJob(job) {
-  if (!db || job.gone) return;
-  for (let i = 0; i < job.infos.length; i++) if (job.infos[i].serial)
-    await lookup(job, i).catch(e => job.ui[i].db.textContent = 'Nachschlagen fehlgeschlagen: ' + e.message);
+async function lookupJob(j) {
+  if (!db || j !== job) return;
+  for (let i = 0; i < j.infos.length; i++) if (j.infos[i].serial)
+    await lookup(j, i).catch(e => j.ui[i].db.textContent = 'Nachschlagen fehlgeschlagen: ' + e.message);
+  if (j.files) showTitleState(j);
 }
 
-/* ---------- Aufträge ---------- */
-const all = new Set();
+/* ---------- Wizard: immer genau ein Spiel ---------- */
 const FORMATS = [['bin', 'BIN + CUE', 'läuft überall'], ['chd', 'CHD', 'kleiner, ohne Verlust'], ['iso', 'ISO', 'nur Daten, ohne Musik und Videos'], ['ecm', 'ECM', 'nur zum Archivieren']];
-function formatButtons(onPick) {
-  const bar = el('div', 'formats');
-  for (const [key, name, hint] of FORMATS) {
-    const b = el('button', '', name);
-    b.type = 'button'; b.dataset.format = key; b.onclick = () => onPick(key);
-    b.append(el('small', '', hint)); bar.append(b);
-  }
-  return bar;
-}
 const REGION_DE = { Europe: 'Europa (BIOS: scph5502.bin)', USA: 'USA (BIOS: scph5501.bin)', Japan: 'Japan (BIOS: scph5500.bin)' };
+const sections = [...document.querySelectorAll('.step')], marks = [...document.querySelectorAll('#steps li')];
+let job = null, step = 1;
 
-function createJob(group) {
-  const job = { ...group, ui: [], box: el('div', 'job'), head: el('div', 'name', group.main.name), status: el('p', '', 'Wartet …'), panel: el('div'), out: el('div') };
-  job.formats = formatButtons(target => pick(job, target));
-  job.box.append(job.head, job.status, job.panel, job.formats, job.out);
-  const rm = el('button', '', 'Aus Liste entfernen');
-  rm.onclick = () => { removeJob(job); showBulk(); };
-  job.box.append(rm);
-  jobs.append(job.box); all.add(job);
-  job.enable = on => job.formats.querySelectorAll('button').forEach(b => b.disabled = !on);
-  job.enable(false);
-  job.say = (text, cls = '') => { job.status.textContent = text; job.status.className = cls; };
-  // Ein Worker je Image: Er behält das geöffnete Image, bis die Umwandlung fertig ist.
-  job.worker = new Worker(workerUrl);
-  job.call = msg => new Promise((resolve, reject) => {
-    const bar = el('progress'); bar.max = 1; bar.value = 0; job.status.after(bar);
-    const end = (fn, v) => { bar.remove(); job.abort = null; fn(v); };
-    job.abort = () => end(reject, new Error('abgebrochen'));
-    job.worker.onerror = e => end(reject, new Error(e.message));
-    job.worker.onmessage = ({ data: m }) => {
-      if (m.progress !== undefined) { bar.value = m.progress; if (msg.do !== 'crc') job.say(m.text); }
+function show(n) {
+  step = n;
+  sections.forEach((s, i) => s.hidden = i !== n - 1);
+  marks.forEach((m, i) => { m.className = i < n - 1 ? 'done' : i === n - 1 ? 'current' : ''; m.ariaCurrent = i === n - 1 ? 'step' : null; });
+  sections[n - 1].querySelector('h2').focus({ preventScroll: true });
+}
+function message(id, text, cls) { const m = $(id); m.hidden = !text; m.textContent = text ?? ''; if (cls) m.className = 'msg ' + cls; }
+
+function startWorker(j) {
+  j.worker = new Worker(workerUrl);
+  j.call = (msg, onProgress) => new Promise((resolve, reject) => {
+    const end = (fn, v) => { j.abort = null; fn(v); };
+    j.abort = () => end(reject, Object.assign(new Error('abgebrochen'), { aborted: true }));
+    j.worker.onerror = e => end(reject, new Error(e.message));
+    j.worker.onmessage = ({ data: m }) => {
+      if (m.progress !== undefined) onProgress?.(m.progress, m.text);
       else if (m.error) end(reject, new Error(m.error)); else end(resolve, m.result);
     };
-    job.worker.postMessage(msg);
+    j.worker.postMessage(msg);
   });
-  queue = queue.then(() => openJob(job)).then(() => lookupJob(job));
-  return job;
 }
-function removeJob(job) {
-  job.gone = true; job.abort?.(); job.worker?.terminate(); job.worker = null;
-  job.box.querySelectorAll('a[download]').forEach(a => URL.revokeObjectURL(a.href));
-  job.box.remove(); all.delete(job); pending = pending.filter(j => j !== job); showMem();
+// Gibt alles frei: Ergebnis, geöffnetes Image und Worker.
+function discard() {
+  if (!job) return;
+  job.abort?.(); job.worker?.terminate();
+  $('links').querySelectorAll('a').forEach(a => URL.revokeObjectURL(a.href));
+  $('links').replaceChildren(); $('notes').replaceChildren(); $('info').replaceChildren();
+  job = null;
 }
-async function openJob(job) {
-  if (job.gone) return;
-  job.say('Wird gelesen …');
+const unsaved = () => job?.files && job.saved.size < job.files.length;
+
+/* Schritt 1: Spiel laden */
+async function load(files) {
+  if (step !== 1 || !files.length || $('loading').hidden === false) return;
+  message('msg1');
+  const games = await group(files);
+  if (!games.length) { message('msg1', 'Darin ist keine Image-Datei.', 'bad'); return; }
+  if (games.length > 1) {
+    message('msg1', `Bitte immer nur ein Spiel auf einmal. Erkannt: ${games.map(g => g.main.name).join(', ')}.`, 'bad');
+    return;
+  }
+  const j = job = { ...games[0], ui: [] };
+  startWorker(j);
+  $('drop').hidden = true; $('loading').hidden = false; $('loadBar').value = 0;
   try {
-    const { infos } = await job.call({ do: 'open', main: job.main, images: job.images });
-    infos.forEach((info, i) => showInfo(job, info, i, infos.length));
-    job.infos = infos;
-    job.say('In welches Format umwandeln?'); job.enable(true); showBulk();
-  } catch (e) { job.infos = []; job.failed = true; job.formats.remove(); if (!job.gone) job.say('Fehler: ' + e.message, 'bad'); }
+    j.infos = (await j.call({ do: 'open', main: j.main, images: j.images }, (v, t) => { $('loadBar').value = v; $('loadText').textContent = t; })).infos;
+    j.infos.forEach((info, i) => showInfo(j, info, i, j.infos.length));
+    message('msg2'); show(2);
+    lookupJob(j);
+  } catch (e) {
+    discard();
+    message('msg1', 'Das hat nicht geklappt: ' + e.message, 'bad');
+  } finally { $('drop').hidden = false; $('loading').hidden = true; $('loadText').textContent = 'Wird gelesen …'; }
 }
-function showInfo(job, info, i, count) {
-  const ui = job.ui[i] = { db: el('dd') }, dl = el('dl');
+
+/* Schritt 2: Infos und Format */
+function showInfo(j, info, i, count) {
+  const box = $('info'), ui = j.ui[i] = { db: el('dd') }, dl = el('dl');
   const row = (k, v) => { if (v) { const dd = typeof v === 'string' ? el('dd', '', v) : v; dl.append(el('dt', '', k), dd); return dd; } };
-  if (info.icon && i === 0) { const img = el('img'); img.alt = ''; img.src = URL.createObjectURL(info.icon); img.onload = () => URL.revokeObjectURL(img.src); job.panel.append(img); }
-  if (count > 1) job.panel.append(el('h2', '', 'Disc ' + (i + 1)));
+  if (info.icon && i === 0) { const img = el('img'); img.alt = ''; img.src = URL.createObjectURL(info.icon); img.onload = () => URL.revokeObjectURL(img.src); box.append(img); }
+  if (count > 1) box.append(el('h3', '', 'Disc ' + (i + 1)));
+  row('Datei', i === 0 ? [j.main, ...j.images].map(f => f.name).join(', ') : '');
   row('Titel', info.title);
   if (info.serial) {
-    const a = el('a', 'plain', 'im Web suchen');
+    const a = el('a', '', 'im Web suchen');
     a.href = 'https://duckduckgo.com/?q=' + encodeURIComponent(`"${info.serial}" PS1`); a.target = '_blank'; a.rel = 'noopener noreferrer';
     row('Seriennummer', info.serial).append(' (', a, ')');
   } else row('Seriennummer', 'nicht gefunden');
@@ -1224,58 +1294,66 @@ function showInfo(job, info, i, count) {
   row('Inhalt', (info.tracks === 1 ? '1 Track' : info.tracks + ' Tracks') + (info.frames ? ', ' + time(info.frames) : '') + (info.music ? `, davon ${time(info.music)} Musik` : ''));
   if (info.serial) {
     row('Titelliste', ui.db);
-    const b = el('button', 'inline', db ? '' : 'Offiziellen Titel nachschlagen');
+    const b = el('button', 'link', 'Offiziellen Titel nachschlagen');
     b.title = 'Lädt einmalig etwa 4 MB von GitHub. Angaben über dein Spiel werden nicht übertragen.';
-    b.onclick = () => lookupAll(b);
-    ui.db.append(b);
+    b.onclick = () => lookupTitles(b);
+    if (!db) ui.db.append(b);
   }
-  const label = el('label', 'fn', 'Dateiname');
-  ui.name = el('input'); ui.name.type = 'text'; ui.name.spellcheck = false; ui.name.value = redumpName(job.main.name, info, i, count);
-  ui.name.oninput = () => { ui.edited = true; render(job); };
+  const label = el('label', 'fn', count > 1 ? `Dateiname Disc ${i + 1}` : 'Dateiname');
+  ui.name = el('input'); ui.name.type = 'text'; ui.name.spellcheck = false; ui.name.value = redumpName(j.main.name, info, i, count);
+  ui.name.oninput = () => { ui.edited = true; render(j); };
   label.append(ui.name);
-  job.panel.append(dl, label);
+  box.append(dl, label);
+}
+for (const [key, name, hint] of FORMATS) {
+  const b = el('button', '', name);
+  b.type = 'button'; b.onclick = () => convert(key);
+  b.append(el('small', '', hint)); $('formats').append(b);
 }
 
-function pick(job, target) {
-  pending = pending.filter(j => j !== job); showBulk();
-  job.enable(false); job.say('Wartet …');
-  queue = queue.then(() => convertJob(job, target));
-}
-async function convertJob(job, target) {
-  if (job.gone) return;
-  job.head.textContent = `${job.main.name} → ${FORMATS.find(f => f[0] === target)[1]}`;
-  job.formats.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.format === target));
-  job.out.querySelectorAll('a').forEach(a => URL.revokeObjectURL(a.href));
-  job.out.replaceChildren(); job.files = null; job.saved = new Set(); showMem();
-  job.say('Wird umgewandelt …');
+/* Schritt 3: Umwandeln */
+async function convert(target) {
+  const j = job, label = FORMATS.find(f => f[0] === target)[1];
+  $('convText').textContent = `Wird in ${label} umgewandelt …`; $('convBar').value = 0;
+  show(3);
   try {
-    const { files, notes, crcs } = await job.call({ do: 'convert', target });
-    if (job.gone) return;
+    const { files, notes, crcs } = await j.call({ do: 'convert', target }, (v, t) => { $('convBar').value = v; $('convText').textContent = t; });
+    Object.assign(j, { files, crcs, target, saved: new Set() });
     const bad = notes.some(n => n.bad);
-    job.files = files; job.crcs = crcs;
-    job.say(`${bad ? 'Fertig, aber mit Problemen' : 'Fertig'} (${size(files.reduce((a, f) => a + (f.blob?.size ?? 0), 0))}).`, bad ? 'bad' : 'ok');
-    job.links = el('div');
-    job.out.append(job.links, ...notes.map(n => el('p', n.bad ? 'bad' : '', n.text)));
-    render(job); showMem();
-  } catch (e) { if (!job.gone) job.say('Fehler: ' + e.message, 'bad'); }
-  job.enable(true);
-  await lookupJob(job);
+    $('result').textContent = `${bad ? 'Fertig, aber mit Problemen' : 'Fertig'}: ${label}, ${size(files.reduce((a, f) => a + (f.blob?.size ?? 0), 0))}. Speichere jetzt ${files.length === 1 ? 'die Datei' : 'alle Dateien'}:`;
+    $('result').className = bad ? 'bad' : 'ok';
+    $('notes').replaceChildren(...notes.map(n => el('p', 'msg ' + (n.bad ? 'bad' : 'info'), n.text)));
+    render(j); finishState(); showTitleState(j);
+    show(4);
+    lookupJob(j);
+  } catch (e) {
+    if (e.aborted) return;
+    message('msg2', 'Umwandeln fehlgeschlagen: ' + e.message); show(2);
+  }
 }
+$('cancel').onclick = () => { discard(); message('msg1', 'Abgebrochen. Du kannst ein Spiel laden.', 'info'); show(1); };
+
+/* Schritt 4: Speichern */
 // Setzt die Speichern-Knöpfe mit dem aktuellen Dateinamen; die .cue muss denselben Namen nennen.
-function render(job) {
-  if (!job.files) return;
-  job.links.querySelectorAll('a').forEach(a => URL.revokeObjectURL(a.href));
-  job.links.replaceChildren(...job.files.map((f, i) => {
-    const name = job.ui[f.disc].name.value.replace(/[\\/:*?"<>|\x00-\x1f]/g, '').trim() || 'Unbenannt', a = el('a', '', name + f.ext + ' speichern');
+function render(j) {
+  if (!j.files || j !== job) return;
+  const links = $('links');
+  links.querySelectorAll('a').forEach(a => URL.revokeObjectURL(a.href));
+  links.replaceChildren(...j.files.map((f, i) => {
+    const name = j.ui[f.disc].name.value.replace(/[\\/:*?"<>|\x00-\x1f]/g, '').trim() || 'Unbenannt', a = el('a', 'save', name + f.ext + ' speichern');
     a.href = URL.createObjectURL(f.blob ?? new Blob([`FILE "${name}.bin" BINARY\r\n${f.cue}`], { type: 'application/octet-stream' }));
     a.download = name + f.ext;
-    if (job.saved.has(i)) a.classList.add('done');
-    a.onclick = e => saveFile(e, job, i, a);
+    if (j.saved.has(i)) a.classList.add('done');
+    a.onclick = e => saveFile(e, j, i, a);
     return a;
   }));
 }
+function showTitleState(j) {
+  const lines = j.ui.map(u => u.db.textContent).filter(t => t && !t.startsWith('Offiziellen'));
+  message('titleState', lines.length ? 'Titelliste: ' + lines.join(' · ') : '', 'info');
+}
 // Mit Dateidialog (Chrome, Edge) wissen wir, wann die Datei wirklich geschrieben ist; sonst zählt der Klick.
-async function saveFile(e, job, i, a) {
+async function saveFile(e, j, i, a) {
   if (window.showSaveFilePicker) {
     e.preventDefault();
     let handle;
@@ -1285,40 +1363,36 @@ async function saveFile(e, job, i, a) {
     try {
       const blob = await (await fetch(a.href)).blob();
       await blob.stream().pipeTo(await handle.createWritable());
-    } catch (err) { a.textContent = label; job.say('Speichern fehlgeschlagen: ' + err.message, 'bad'); return; }
+    } catch (err) { a.textContent = label; $('result').textContent = 'Speichern fehlgeschlagen: ' + err.message; $('result').className = 'bad'; return; }
     a.textContent = label;
   }
   a.classList.add('done');
-  job.saved.add(i);
-  if (job.files && job.saved.size === job.files.length) askFree(job);
+  j.saved.add(i);
+  finishState();
 }
-function askFree(job) {
-  if (job.box.querySelector('.free')) return;
-  const box = el('div', 'free'), yes = el('button', '', 'Freigeben'), no = el('button', '', 'Behalten');
-  box.append(el('p', '', 'Alle Dateien gespeichert – Speicher freigeben?'), yes, no);
-  yes.onclick = () => releaseJob(job);
-  no.onclick = () => box.remove();
-  job.out.prepend(box);
-  yes.focus();
+function finishState() {
+  const done = !unsaved(), b = $('finish');
+  b.classList.toggle('ready', done);
+  b.textContent = done ? 'Alles gespeichert – Speicher freigeben & nächstes Spiel' : 'Fertig – Speicher freigeben';
+  if (done) b.focus();
 }
-// Gibt das Ergebnis und das geöffnete Image frei; übrig bleibt eine kurze Zeile.
-function releaseJob(job) {
-  const names = [...job.links.querySelectorAll('a')].map(a => a.download);
-  job.links.querySelectorAll('a').forEach(a => URL.revokeObjectURL(a.href));
-  job.files = null; job.worker?.terminate(); job.worker = null;
-  job.panel.remove(); job.formats.remove(); job.out.remove();
-  job.head.textContent = names[0].replace(/\.(bin\.ecm|bin|chd|iso|cue)$/i, '');
-  job.say('Gespeichert und freigegeben: ' + names.join(', '), 'ok');
-  showMem();
-}
-const memLine = document.getElementById('mem');
-function showMem() {
-  const open = [...all].filter(j => j.files), bytes = open.reduce((a, j) => a + j.files.reduce((b, f) => b + (f.blob?.size ?? 0), 0), 0);
-  memLine.hidden = !open.length;
-  memLine.textContent = `Im Browser belegt: ${size(bytes)} durch ${open.length === 1 ? '1 umgewandeltes Spiel' : open.length + ' umgewandelte Spiele'}.`;
-}
+$('finish').onclick = () => {
+  if (unsaved() && !confirm('Noch nicht alle Dateien sind gespeichert. Trotzdem freigeben? Die Umwandlung geht dann verloren.')) return;
+  const name = job.ui[0].name.value;
+  discard();
+  message('msg1', `„${name}“ ist erledigt und der Speicher freigegeben. Bereit für das nächste Spiel.`, 'ok');
+  show(1);
+};
+$('back').onclick = () => {
+  if (unsaved() && !confirm('Noch nicht alle Dateien sind gespeichert. Trotzdem ein anderes Format wählen? Diese Umwandlung geht dann verloren.')) return;
+  $('links').querySelectorAll('a').forEach(a => URL.revokeObjectURL(a.href));
+  $('links').replaceChildren(); job.files = null;
+  message('msg2'); show(2);
+};
+$('other1').onclick = () => { discard(); message('msg1'); show(1); };
+addEventListener('beforeunload', e => { if (unsaved()) e.preventDefault(); });
 
-// Ordnet CUE/CCD/MDS ihre Image-Dateien zu; der Rest wird einzeln umgewandelt.
+// Ordnet CUE/CCD/MDS ihre Image-Dateien zu; jede Gruppe ist ein Spiel.
 async function group(files) {
   const ext = f => f.name.replace(/\.ecm$/i, '').split('.').pop().toLowerCase(), stem = f => f.name.replace(/\.ecm$/i, '').replace(/\.[^.]+$/, '').toLowerCase();
   const sheets = files.filter(f => ['cue', 'ccd', 'mds'].includes(ext(f))), images = files.filter(f => ['bin', 'img', 'iso', 'mdf'].includes(ext(f)));
@@ -1339,34 +1413,12 @@ async function group(files) {
   return out;
 }
 
-// Images, für die noch kein Format gewählt wurde. Ab zwei gibt es Knöpfe für alle zusammen.
-let pending = [];
-const bulk = document.getElementById('bulk'), bulkText = el('p', 'name');
-bulk.append(bulkText, formatButtons(target => ready().forEach(job => pick(job, target))));
-const ready = () => pending.filter(j => j.infos?.length);
-function showBulk() {
-  const n = ready().length;
-  bulk.hidden = n < 2;
-  bulkText.textContent = `${n} Images warten. Alle umwandeln in:`;
-}
-
-async function add(files) {
-  if (!files.length) return;
-  // Wartende Dateien neu zuordnen, falls z. B. die .cue erst nach der .bin kommt.
-  const groups = await group([...pending.flatMap(j => [j.main, ...j.images]), ...files]), old = pending, next = [];
-  for (const g of groups) {
-    const same = old.find(j => j.main === g.main && j.images.length === g.images.length && j.images.every(f => g.images.includes(f)));
-    next.push(same ?? g);
-  }
-  old.filter(j => !next.includes(j)).forEach(removeJob);
-  pending = next.filter(j => j.box);
-  for (const g of next) if (!g.box) pending.push(createJob(g));
-  showBulk();
-}
-input.onchange = () => { add([...input.files]); input.value = ''; };
-addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+const drop = $('drop'), input = $('file');
+input.onchange = () => { load([...input.files]); input.value = ''; };
+addEventListener('dragover', e => { e.preventDefault(); if (step === 1) drop.classList.add('over'); });
 addEventListener('dragleave', e => { if (!e.relatedTarget) drop.classList.remove('over'); });
-addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); add([...e.dataTransfer.files]); });
+addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); load([...e.dataTransfer.files]); });
+show(1);
 </script>
 </body>
 </html>

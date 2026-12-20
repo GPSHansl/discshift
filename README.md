@@ -1,3 +1,5 @@
+<img src="logo.svg" alt="" width="96" align="right">
+
 # discshift – PS1-Image-Konverter
 
 **▶ [discshift im Browser öffnen](https://gpshansl.github.io/discshift/)**
@@ -7,11 +9,13 @@ Eine einzelne HTML-Seite, die PlayStation-1-Disc-Images zwischen den gängigen F
 ## Benutzung
 
 1. [Die Seite öffnen](https://gpshansl.github.io/discshift/) oder [`index.html`](index.html) herunterladen und lokal im Browser öffnen (Doppelklick genügt, funktioniert auch offline).
-2. Image-Dateien auf die Seite ziehen. Eine `.cue`, `.ccd` oder `.mds` immer zusammen mit den zugehörigen Image-Dateien.
-3. Spielinfos prüfen, bei Bedarf den Dateinamen anpassen.
-4. Auf das gewünschte Zielformat klicken und das Ergebnis speichern.
+2. Ein Assistent führt in vier Schritten durch ein Spiel nach dem anderen:
+   1. **Spiel laden:** Image-Dateien auf die Seite ziehen. Eine `.cue`, `.ccd` oder `.mds` immer zusammen mit den zugehörigen Image-Dateien.
+   2. **Prüfen & Format:** Spielinfos ansehen, bei Bedarf den Dateinamen anpassen und das Zielformat anklicken.
+   3. **Umwandeln:** läuft von selbst, mit Fortschrittsanzeige.
+   4. **Speichern:** alle Dateien speichern, dann „Speicher freigeben“. Danach ist der Browser bereit für das nächste Spiel.
 
-Ab zwei wartenden Images gibt es zusätzlich Knöpfe, die alle auf einmal umwandeln. Dasselbe Image lässt sich nacheinander in mehrere Formate umwandeln.
+So belegt immer nur ein Spiel Speicher im Browser. Spiele mit mehreren Discs als PBP werden in einem Durchgang umgewandelt, bei BIN/CUE wird jede Disc einzeln geladen.
 
 ## Formate
 
@@ -46,7 +50,6 @@ Auf Knopfdruck lädt die Seite einmalig die Redump-Titelliste aus der [libretro-
 
 ## Hinweise
 
-- Ergebnisse liegen bis zum Speichern im Zwischenspeicher des Browsers. Bei vielen großen Spielen zwischendurch speichern und „Aus Liste entfernen“ klicken.
 - PAL-Spiele mit LibCrypt-Kopierschutz brauchen oft eine `.sbi`-Datei. Diese gleich benennen wie das Image.
 - Nutze nur Images von Spielen, die du selbst besitzt.
 
