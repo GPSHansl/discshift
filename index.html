@@ -52,6 +52,10 @@
               border: 1px solid var(--line); border-radius: 8px; background: #fff; }
   .fn input:focus { outline: 2px solid var(--blue); border-color: var(--blue); }
 
+  .sbi { font-size: .95rem; margin-bottom: .75rem; color: var(--muted); }
+  .sbi strong { font-weight: 400; color: var(--text); overflow-wrap: anywhere; }
+  .sbi .bad { margin: .2rem 0 0; }
+
   button, .save { font: inherit; cursor: pointer; }
   .link { border: 0; background: none; padding: 0; color: var(--blue); text-decoration: underline; }
   a { color: var(--blue); }
@@ -90,7 +94,7 @@
   <label id="drop">
     <input type="file" id="file" multiple>
     <strong>Ein Spiel hierher ziehen</strong><br>oder klicken, um es auszuwählen
-    <small>BIN/CUE, ISO, ECM, CHD, PBP, IMG/CCD oder MDF/MDS.<br>CUE, CCD oder MDS immer zusammen mit den zugehörigen Image-Dateien.</small>
+    <small>BIN/CUE, ISO, ECM, CHD, PBP, IMG/CCD oder MDF/MDS.<br>CUE, CCD oder MDS immer zusammen mit den zugehörigen Image-Dateien, eine SBI-Datei auf Wunsch dazu.</small>
   </label>
   <div id="loading" hidden><p id="loadText">Wird gelesen …</p><progress id="loadBar" max="1" value="0"></progress></div>
   <p id="msg1" class="msg" hidden></p>
@@ -957,29 +961,75 @@ async function toEcm(tracks) {
 async function deflate(d) {
   return new Uint8Array(await new Response(new Blob([d]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
 }
-async function toChd(tracks) {
+/* ---------- Subchannel Q und SBI (Schutzdaten von PAL-Spielen mit LibCrypt) ---------- */
+// Absolute Position des ersten Sektors jedes Tracks; das Programm beginnt bei 00:02:00.
+function trackStarts(tracks) {
+  let pos = 150 - tracks[0].gapIn;
+  return tracks.map((t, i) => { if (i) pos += t.gap; const s = pos; pos += t.frames; return s; });
+}
+function subQ(tracks, i, start, p) {
+  const t = tracks[i], q = new Uint8Array(12), pre = p < t.gapIn, msf = (o, f) => { q[o] = bcd(f / 4500 | 0); q[o + 1] = bcd((f / 75 | 0) % 60); q[o + 2] = bcd(f % 75); };
+  q[0] = t.type === 'AUDIO' ? 0x01 : 0x41; q[1] = bcd(i + 1);
+  q[2] = pre ? 0 : bcd(1 + t.extra.filter(x => p >= x).length);
+  msf(3, pre ? t.gapIn - p - 1 : p - t.gapIn); msf(7, start + p);
+  return q;
+}
+function qCrc(q) {
+  let c = 0;
+  for (let i = 0; i < 10; i++) c = ((c << 8) & 0xFFFF) ^ CRC16[(c >> 8) ^ q[i]];
+  return c ^ 0xFFFF;
+}
+// Ergänzt SBI-Einträge zu vollständigen Q-Daten. Typ 2 und 3 enthalten nur eine der beiden Zeitangaben.
+function sbiSectors(tracks, entries) {
+  const starts = trackStarts(tracks), map = new Map();
+  for (const { abs, type, data } of entries) {
+    const i = Math.max(0, starts.findLastIndex(s => s <= abs)), q = subQ(tracks, i, starts[i], abs - starts[i]);
+    q.set(data, { 1: 0, 2: 3, 3: 7 }[type]);
+    map.set(abs, q);
+  }
+  return map;
+}
+function sbiFile(map) {                      // immer Typ 1, andere liest z. B. DuckStation nicht
+  const out = new Uint8Array(4 + map.size * 14);
+  out.set([0x53, 0x42, 0x49]);
+  let p = 4;
+  for (const [abs, q] of map) {
+    out.set([bcd(abs / 4500 | 0), bcd((abs / 75 | 0) % 60), bcd(abs % 75), 1], p); out.set(q.subarray(0, 10), p + 4); p += 14;
+  }
+  return new Blob([out], { type: 'application/octet-stream' });
+}
+// Schreibt P (Bit 7) und Q (Bit 6) verschränkt in 96 Byte. SBI-Sektoren bekommen absichtlich eine falsche CRC, daran erkennt das Spiel die Disc.
+function putSub(dst, q, pause, broken) {
+  const c = qCrc(q) ^ (broken ? 0xFFFF : 0);
+  q[10] = c >> 8; q[11] = c;
+  for (let i = 0; i < 96; i++) dst[i] = (pause ? 0x80 : 0) | (q[i >> 3] >> 7 - (i & 7) & 1) << 6;
+}
+
+async function toChd(tracks, sbi) {
   const PER = 8, HUNK = PER * 2448, out = new Out(), sha = new Sha1(), enc = new TextEncoder();
   const zeroSub = await deflate(new Uint8Array(PER * 96));
   const metas = tracks.map((t, i) => {
     const type = t.type === 'AUDIO' ? 'AUDIO' : t.type + '_RAW';
-    return enc.encode(`TRACK:${i + 1} TYPE:${type} SUBTYPE:NONE FRAMES:${t.frames} PREGAP:${t.gapIn || t.gap} PGTYPE:${t.gapIn ? 'V' + type : t.gap ? type : 'MODE1'} PGSUB:NONE POSTGAP:0\0`);
+    return enc.encode(`TRACK:${i + 1} TYPE:${type} SUBTYPE:${sbi ? 'RW_RAW' : 'NONE'} FRAMES:${t.frames} PREGAP:${t.gapIn || t.gap} PGTYPE:${t.gapIn ? 'V' + type : t.gap ? type : 'MODE1'} PGSUB:${sbi && t.gapIn ? 'RW_RAW' : 'NONE'} POSTGAP:0\0`);
   });
   const total = tracks.reduce((a, t) => a + Math.ceil(t.frames / 4) * 4, 0), count = Math.ceil(total / PER);
   const raw = new Uint8Array(count * 12), rv = new DataView(raw.buffer);
   const headSize = 124 + metas.reduce((a, m) => a + 16 + m.length, 0);
+  const starts = trackStarts(tracks);
   let buf = new Uint8Array(HUNK), fill = 0, index = 0, jobs = [];
 
   async function pack(h) {
-    const base = new Uint8Array(PER * RAW); let map = 0;
+    const base = new Uint8Array(PER * RAW), subs = sbi && new Uint8Array(PER * 96); let map = 0;
     for (let f = 0; f < PER; f++) {
       const s = base.subarray(f * RAW, (f + 1) * RAW);
       s.set(h.subarray(f * 2448, f * 2448 + RAW));
+      subs?.set(h.subarray(f * 2448 + RAW, (f + 1) * 2448), f * 96);
       if (hasSync(s, 0) && eccOk(s)) { map |= 1 << f; s.fill(0, 0, 12); s.fill(0, 0x81C); }
     }
-    const z = await deflate(base), n = 3 + z.length + zeroSub.length;
+    const z = await deflate(base), sub = subs ? await deflate(subs) : zeroSub, n = 3 + z.length + sub.length;
     if (n >= HUNK) return h;
     const r = new Uint8Array(n);
-    r[0] = map; r[1] = z.length >> 8; r[2] = z.length; r.set(z, 3); r.set(zeroSub, 3 + z.length);
+    r[0] = map; r[1] = z.length >> 8; r[2] = z.length; r.set(z, 3); r.set(sub, 3 + z.length);
     return r;
   }
   async function drain() {
@@ -999,7 +1049,15 @@ async function toChd(tracks) {
   }
   await eachChunk(tracks, async (d, n, t, p) => {
     if (t.type === 'AUDIO') swap16(d);       // CHD speichert Audio als Big Endian
-    for (let i = 0; i < n; i++) { buf.set(d.subarray(i * RAW, (i + 1) * RAW), fill * 2448); if (++fill === PER) await emit(); }
+    const nr = tracks.indexOf(t);
+    for (let i = 0; i < n; i++) {
+      buf.set(d.subarray(i * RAW, (i + 1) * RAW), fill * 2448);
+      if (sbi) {
+        const q = sbi.get(starts[nr] + p + i);
+        putSub(buf.subarray(fill * 2448 + RAW, (fill + 1) * 2448), q?.slice() ?? subQ(tracks, nr, starts[nr], p + i), p + i < t.gapIn, q);
+      }
+      if (++fill === PER) await emit();
+    }
     if (p + n === t.frames) for (let k = t.frames; k % 4; k++) if (++fill === PER) await emit();
   });
   if (tracks.mixed) fail(MIXED + ' Zieh sie zusammen mit dem Image hierher.');
@@ -1089,18 +1147,22 @@ async function openImage({ main, images }) {
   return { infos };
 }
 let openNotes;
-async function convertImage({ target }) {
+async function convertImage({ target, sbi = [] }) {
   openNotes ??= notes; notes = [...openNotes];
   const files = [];
   for (const [disc, tracks] of discs.entries()) {
-    const blob = await { bin: toBin, chd: toChd, iso: toIso, ecm: toEcm }[target](tracks);
+    const prot = sbi[disc] && sbiSectors(tracks, sbi[disc]);
+    const blob = await { bin: toBin, chd: toChd, iso: toIso, ecm: toEcm }[target](tracks, prot);
     tracks.finish?.();
     files.push({ disc, ext: { bin: '.bin', chd: '.chd', iso: '.iso', ecm: '.bin.ecm' }[target], blob });
     if (target === 'bin' || target === 'ecm') {
       if (tracks.mixed) note('Keine .cue erzeugt: ' + MIXED + ' Benutze diese.');
       else files.push({ disc, ext: '.cue', cue: cueSheet(tracks) });
     }
+    if (prot) files.push({ disc, ext: '.sbi', blob: sbiFile(prot) });
   }
+  if (sbi.some(Boolean)) note(target === 'chd' ? 'Die Schutzdaten aus der .sbi sind in die CHD eingebaut. Lege die .sbi trotzdem daneben, manche Emulatoren lesen nur diese.'
+    : 'Lege die .sbi neben das Image. Beide müssen gleich heißen, die Dateinamen hier passen schon zusammen.');
   // Bei vollem Zwischenspeicher gehen Blobs still verloren: alles einmal anlesen.
   for (const f of files) if (f.blob) for (let p = 0; p < f.blob.size; p += 16 << 20) await bytes(f.blob, p, 1);
   return { files, notes, crcs: discs.map(d => d[0].crc) };
@@ -1253,6 +1315,8 @@ const unsaved = () => job?.files && job.saved.size < job.files.length;
 
 /* Schritt 1: Spiel laden */
 async function load(files) {
+  const sbis = files.filter(f => /\.sbi$/i.test(f.name));
+  if (step === 2 && sbis.length) return assignSbi(job, sbis);
   if (step !== 1 || !files.length || $('loading').hidden === false) return;
   message('msg1');
   const games = await group(files);
@@ -1267,7 +1331,7 @@ async function load(files) {
   try {
     j.infos = (await j.call({ do: 'open', main: j.main, images: j.images }, (v, t) => { $('loadBar').value = v; $('loadText').textContent = t; })).infos;
     j.infos.forEach((info, i) => showInfo(j, info, i, j.infos.length));
-    message('msg2'); show(2);
+    message('msg2'); await assignSbi(j, sbis); show(2);
     lookupJob(j);
   } catch (e) {
     discard();
@@ -1303,7 +1367,53 @@ function showInfo(j, info, i, count) {
   ui.name = el('input'); ui.name.type = 'text'; ui.name.spellcheck = false; ui.name.value = redumpName(j.main.name, info, i, count);
   ui.name.oninput = () => { ui.edited = true; render(j); };
   label.append(ui.name);
-  box.append(dl, label);
+  ui.sbiBox = el('div', 'sbi');
+  box.append(dl, label, ui.sbiBox);
+  showSbi(j, i);
+}
+
+/* SBI-Datei (optional): Schutzdaten für PAL-Spiele mit LibCrypt */
+async function readSbi(file, frames) {
+  const b = new Uint8Array(await file.arrayBuffer()), entries = [], from = v => (v >> 4) * 10 + (v & 15), isBcd = v => (v & 15) < 10 && v >> 4 < 10;
+  if (b[0] !== 0x53 || b[1] !== 0x42 || b[2] !== 0x49 || b[3] !== 0) throw new Error('Das ist keine SBI-Datei.');
+  for (let p = 4; p < b.length;) {
+    const [m, s, f, type] = b.subarray(p, p + 4), len = { 1: 10, 2: 3, 3: 3 }[type];
+    if (!len || p + 4 + len > b.length || ![m, s, f].every(isBcd)) throw new Error('Die SBI-Datei ist beschädigt.');
+    entries.push({ abs: (from(m) * 60 + from(s)) * 75 + from(f), type, data: b.slice(p + 4, p + 4 + len) });
+    p += 4 + len;
+  }
+  if (!entries.length) throw new Error('Die SBI-Datei ist leer.');
+  if (entries.some(e => e.abs < 150 || frames && e.abs >= frames + 150)) throw new Error('Die SBI-Datei passt nicht zu diesem Spiel (Positionen außerhalb der Disc).');
+  return entries;
+}
+async function setSbi(j, i, file) {
+  const ui = j.ui[i];
+  let error;
+  try { ui.sbi = { name: file.name, entries: await readSbi(file, j.infos[i].frames) }; } catch (e) { error = `${file.name}: ${e.message}`; }
+  if (j === job) showSbi(j, i, error);
+}
+function showSbi(j, i, error) {
+  const ui = j.ui[i], box = ui.sbiBox, pick = el('button', 'link', ui.sbi ? 'andere wählen' : 'SBI-Datei wählen'), input = el('input');
+  input.type = 'file'; input.accept = '.sbi'; input.hidden = true;
+  input.onchange = () => { if (input.files[0]) setSbi(j, i, input.files[0]); };
+  pick.type = 'button'; pick.onclick = () => input.click();
+  box.replaceChildren('Kopierschutz-Datei: ');
+  if (ui.sbi) {
+    const del = el('button', 'link', 'entfernen');
+    del.type = 'button'; del.onclick = () => { ui.sbi = null; showSbi(j, i); };
+    box.append(el('strong', '', `${ui.sbi.name} (${ui.sbi.entries.length} Sektoren)`), ' – ', pick, ' · ', del);
+  } else box.append(pick, ' (optional, nur für PAL-Spiele mit LibCrypt)');
+  box.append(input);
+  if (error) box.append(el('p', 'bad', error));
+}
+// Bei mehreren Discs entscheidet die Nummer im Dateinamen, z. B. „Spiel (Disc 2).sbi“ oder „Spiel_2.sbi“.
+async function assignSbi(j, files) {
+  const n = j.infos.length, nr = f => +(f.name.match(/(?:disc|disk|cd)[\s_]*(\d+)/i) ?? f.name.match(/_(\d+)\.sbi$/i))?.[1], left = [];
+  for (const f of files) {
+    const i = n === 1 && files.length === 1 ? 0 : n > 1 ? nr(f) - 1 : -1;
+    if (j.ui[i]) await setSbi(j, i, f); else left.push(f.name);
+  }
+  if (j === job) message('msg2', left.length ? `Nicht zugeordnet: ${left.join(', ')}. Wähle die SBI-Datei bitte bei der passenden Disc aus.` : '');
 }
 for (const [key, name, hint] of FORMATS) {
   const b = el('button', '', name);
@@ -1317,7 +1427,7 @@ async function convert(target) {
   $('convText').textContent = `Wird in ${label} umgewandelt …`; $('convBar').value = 0;
   show(3);
   try {
-    const { files, notes, crcs } = await j.call({ do: 'convert', target }, (v, t) => { $('convBar').value = v; $('convText').textContent = t; });
+    const { files, notes, crcs } = await j.call({ do: 'convert', target, sbi: j.ui.map(u => u.sbi?.entries) }, (v, t) => { $('convBar').value = v; $('convText').textContent = t; });
     Object.assign(j, { files, crcs, target, saved: new Set() });
     const bad = notes.some(n => n.bad);
     $('result').textContent = `${bad ? 'Fertig, aber mit Problemen' : 'Fertig'}: ${label}, ${size(files.reduce((a, f) => a + (f.blob?.size ?? 0), 0))}. Speichere jetzt ${files.length === 1 ? 'die Datei' : 'alle Dateien'}:`;

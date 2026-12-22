@@ -11,7 +11,7 @@ Eine einzelne HTML-Seite, die PlayStation-1-Disc-Images zwischen den gängigen F
 1. [Die Seite öffnen](https://gpshansl.github.io/ps1-discshift/) oder [`index.html`](index.html) herunterladen und lokal im Browser öffnen (Doppelklick genügt, funktioniert auch offline).
 2. Ein Assistent führt in vier Schritten durch ein Spiel nach dem anderen:
    1. **Spiel laden:** Image-Dateien auf die Seite ziehen. Eine `.cue`, `.ccd` oder `.mds` immer zusammen mit den zugehörigen Image-Dateien.
-   2. **Prüfen & Format:** Spielinfos ansehen, bei Bedarf den Dateinamen anpassen und das Zielformat anklicken.
+   2. **Prüfen & Format:** Spielinfos ansehen, bei Bedarf den Dateinamen anpassen, auf Wunsch eine `.sbi`-Datei angeben und das Zielformat anklicken.
    3. **Umwandeln:** läuft von selbst, mit Fortschrittsanzeige.
    4. **Speichern:** alle Dateien speichern, dann „Speicher freigeben“. Danach ist der Browser bereit für das nächste Spiel.
 
@@ -48,11 +48,19 @@ Titel (Region) (Sprachen) (Disc 1) (Rev 1)
 
 Auf Knopfdruck lädt die Seite einmalig die Redump-Titelliste aus der [libretro-database](https://github.com/libretro/libretro-database) (CC BY-SA 4.0, etwa 4 MB) und schlägt den offiziellen Titel vor. Der Abgleich läuft lokal, Angaben über dein Spiel werden nicht übertragen. Nach einer Umwandlung zeigt sie außerdem, ob die Prüfsumme des ersten Tracks mit dem Original übereinstimmt.
 
+## PAL-Spiele mit LibCrypt (SBI)
+
+Manche PAL-Spiele laufen nur mit den Schutzdaten der Original-Disc, die in einer `.sbi`-Datei stehen. Diese Datei kannst du zusammen mit dem Spiel ablegen oder im zweiten Schritt auswählen. Bei mehreren Discs gibt es pro Disc eine Auswahl.
+
+- **Alle Formate:** Die `.sbi` wird passend zum neuen Dateinamen mit ausgegeben. Lege sie neben das Image.
+- **CHD:** Die Schutzdaten werden zusätzlich als Subchannel in die CHD eingebaut. DuckStation und Beetle PSX können sie dort lesen.
+
+Das Spiel selbst wird nicht verändert. Wandelst du eine solche CHD später wieder um, gib die `.sbi` erneut an: Eingebaute Schutzdaten liest die Seite nicht aus.
+
 ## Hinweise
 
-- PAL-Spiele mit LibCrypt-Kopierschutz brauchen oft eine `.sbi`-Datei. Diese gleich benennen wie das Image.
 - Nutze nur Images von Spielen, die du selbst besitzt.
 
 ## Stand
 
-Getestet mit künstlichen Test-Images, darunter mit dem Original-`chdman` geprüfte CHDs und einem Image in CD-Größe (650 MB). Mit echten Spiel-Images ist die Seite noch nicht ausführlich getestet.
+Getestet mit künstlichen Test-Images, darunter mit dem Original-`chdman` geprüfte CHDs und einem Image in CD-Größe (650 MB). Die in CHDs eingebauten Schutzdaten sind nur gegen die Formatbeschreibung geprüft, noch nicht mit `chdman`, im Emulator oder mit einem echten LibCrypt-Spiel. Mit echten Spiel-Images ist die Seite noch nicht ausführlich getestet.
