@@ -1,14 +1,14 @@
-<p align="center"><img src="banner.svg" alt="discshift – PS1-Disc-Images umwandeln, direkt im Browser" width="100%"></p>
+<p align="center"><img src="banner.svg" alt="ps1-discshift – PS1-Disc-Images umwandeln, direkt im Browser" width="100%"></p>
 
-# discshift – PS1-Image-Konverter
+# ps1-discshift – PS1-Image-Konverter
 
-**▶ [discshift im Browser öffnen](https://gpshansl.github.io/discshift/)**
+**▶ [ps1-discshift im Browser öffnen](https://gpshansl.github.io/ps1-discshift/)**
 
 Eine einzelne HTML-Seite, die PlayStation-1-Disc-Images zwischen den gängigen Formaten umwandelt. Sie läuft komplett im Browser: keine Installation, kein Server, deine Spiele werden nirgendwohin hochgeladen.
 
 ## Benutzung
 
-1. [Die Seite öffnen](https://gpshansl.github.io/discshift/) oder [`index.html`](index.html) herunterladen und lokal im Browser öffnen (Doppelklick genügt, funktioniert auch offline).
+1. [Die Seite öffnen](https://gpshansl.github.io/ps1-discshift/) oder [`index.html`](index.html) herunterladen und lokal im Browser öffnen (Doppelklick genügt, funktioniert auch offline).
 2. Ein Assistent führt in vier Schritten durch ein Spiel nach dem anderen:
    1. **Spiel laden:** Image-Dateien auf die Seite ziehen. Eine `.cue`, `.ccd` oder `.mds` immer zusammen mit den zugehörigen Image-Dateien.
    2. **Prüfen & Format:** Spielinfos ansehen, bei Bedarf den Dateinamen anpassen und das Zielformat anklicken.
